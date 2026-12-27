@@ -5,7 +5,6 @@ on:
 jobs:
   android:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
@@ -15,7 +14,32 @@ jobs:
           path: src
           submodules: recursive
       - name: Apply the port
-        run: git -C src apply --ignore-whitespace ../armsx2-magicgate.patch
+        run: git -C src apply ../armsx2-magicgate.patch
+      - name: Fix missing MagicGate HLE helpers and switch cases in CDVD.cpp
+        run: |
+          python3 - << 'EOF'
+          p = "src/pcsx2/CDVD/CDVD.cpp"
+          s = open(p, encoding="utf-8").read()
+          s = s.replace("\t\t\tcase CDVD_TYPE_DVDV:\n", "")
+          helpers = """static u16 GetBufferU16(const u8* buf, size_t pos)
+          {
+              return static_cast<u16>(buf[pos]) | (static_cast<u16>(buf[pos + 1]) << 8);
+          }
+
+          static int mg_BIToffset(const u8* buf)
+          {
+              const u16 bancount = GetBufferU16(buf, 0x1A);
+              int ofs = 0x20 + bancount * 16;
+              if (buf[0x18] & 1)
+                  ofs += buf[ofs] + 1;
+              return ofs + 8 + 32;
+          }
+
+          static bool cdvdWrite16MechaHle"""
+          s = s.replace("static bool cdvdWrite16MechaHle", helpers, 1)
+          s = s.replace("\t\t\tdefault:\n\t\t\t\tSetSCMDResultSize(1); //in:0", "\t\t\t\tbreak;\n\n\t\t\tdefault:\n\t\t\t\tSetSCMDResultSize(1); //in:0", 1)
+          open(p, "w", encoding="utf-8").write(s)
+          EOF
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
