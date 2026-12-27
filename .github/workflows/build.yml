@@ -84,3 +84,7 @@ jobs:
         with:
           name: armsx2-magicgate-fixed-patch
           path: armsx2-magicgate-fixed.patch
+                - name: Build APK (installs beside your current ARMSX2)
+        working-directory: src/platforms/android
+        run: CMAKE_BUILD_PARALLEL_LEVEL=2 ./gradlew :app:assembleDebug --stacktrace -Parmsx2.applicationId=com.armsx2.mgtest
+
