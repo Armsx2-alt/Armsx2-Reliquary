@@ -1,0 +1,3349 @@
+diff --git a/3rdparty/des/CMakeLists.txt b/3rdparty/des/CMakeLists.txt
+new file mode 100644
+index 0000000..95b59a1
+--- /dev/null
++++ b/3rdparty/des/CMakeLists.txt
+@@ -0,0 +1,6 @@
++﻿add_library(des
++  des.cpp
++  des.h
++)
++target_include_directories(des PUBLIC .)
++add_library(PkgConfig::DES ALIAS des)
+\ No newline at end of file
+diff --git a/3rdparty/des/des.cpp b/3rdparty/des/des.cpp
+new file mode 100644
+index 0000000..1fb2634
+--- /dev/null
++++ b/3rdparty/des/des.cpp
+@@ -0,0 +1,408 @@
++﻿/**
++  * @file des.c
++  * @brief DES (Data Encryption Standard)
++  *
++  * @section License
++  *
++  * SPDX-License-Identifier: GPL-2.0-or-later
++  *
++  * Copyright (C) 2010-2021 Oryx Embedded SARL. All rights reserved.
++  *
++  * This file is part of CycloneCRYPTO Open.
++  *
++  * This program is free software; you can redistribute it and/or
++  * modify it under the terms of the GNU General Public License
++  * as published by the Free Software Foundation; either version 2
++  * of the License, or (at your option) any later version.
++  *
++  * This program is distributed in the hope that it will be useful,
++  * but WITHOUT ANY WARRANTY; without even the implied warranty of
++  * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++  * GNU General Public License for more details.
++  *
++  * You should have received a copy of the GNU General Public License
++  * along with this program; if not, write to the Free Software Foundation,
++  * Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
++  *
++  * @section Description
++  *
++  * DES is an encryption algorithm designed to encipher and decipher blocks of
++  * 64 bits under control of a 64-bit key. Refer to FIPS 46-3 for more details
++  *
++  * @author Oryx Embedded SARL (www.oryx-embedded.com)
++  * @version 2.0.2
++  **/
++
++ //Switch to the appropriate trace level
++ #define TRACE_LEVEL CRYPTO_TRACE_LEVEL
++
++ //Dependencies
++ #include "des.h"
++
++ #define ROL32(a, n) (((a) << (n)) | ((a) >> (32 - (n))))
++ #define ROR32(a, n) (((a) >> (n)) | ((a) << (32 - (n))))
++
++  #define LOAD32BE(p) ( \
++    ((uint32_t)(((uint8_t *)(p))[0]) << 24) | \
++    ((uint32_t)(((uint8_t *)(p))[1]) << 16) | \
++    ((uint32_t)(((uint8_t *)(p))[2]) << 8) | \
++    ((uint32_t)(((uint8_t *)(p))[3]) << 0))
++
++  #define STORE32BE(a, p) \
++    ((uint8_t *)(p))[0] = ((uint32_t)(a) >> 24) & 0xFFU, \
++    ((uint8_t *)(p))[1] = ((uint32_t)(a) >> 16) & 0xFFU, \
++    ((uint8_t *)(p))[2] = ((uint32_t)(a) >> 8) & 0xFFU, \
++    ((uint8_t *)(p))[3] = ((uint32_t)(a) >> 0) & 0xFFU
++
++ //Rotate left operation
++ #define ROL28(a, n) ((((a) << (n)) | ((a) >> (28 - (n)))) & 0x0FFFFFFF)
++
++ //Initial permutation
++ #define DES_IP(left, right) \
++ { \
++    temp = ((left >> 4) ^ right) & 0x0F0F0F0F; \
++    right ^= temp; \
++    left ^= temp << 4; \
++    temp = ((left >> 16) ^ right) & 0x0000FFFF; \
++    right ^= temp; \
++    left ^= temp << 16; \
++    temp = ((right >> 2) ^ left) & 0x33333333; \
++    left ^= temp; \
++    right ^= temp << 2; \
++    temp = ((right >> 8) ^ left) & 0x00FF00FF; \
++    left ^= temp; \
++    right ^= temp << 8; \
++    temp = ((left >> 1) ^ right) & 0x55555555; \
++    right ^= temp; \
++    left ^= temp << 1; \
++    left = ROL32(left, 1); \
++    right = ROL32(right, 1); \
++ }
++
++ //Final permutation
++ #define DES_FP(left, right) \
++ { \
++    left = ROR32(left, 1); \
++    right = ROR32(right, 1); \
++    temp = ((left >> 1) ^ right) & 0x55555555; \
++    right ^= temp; \
++    left ^= temp << 1; \
++    temp = ((right >> 8) ^ left) & 0x00FF00FF; \
++    left ^= temp; \
++    right ^= temp << 8; \
++    temp = ((right >> 2) ^ left) & 0x33333333; \
++    left ^= temp; \
++    right ^= temp << 2; \
++    temp = ((left >> 16) ^ right) & 0x0000FFFF; \
++    right ^= temp; \
++    left ^= temp << 16; \
++    temp = ((left >> 4) ^ right) & 0x0F0F0F0F; \
++    right ^= temp; \
++    left ^= temp << 4; \
++ }
++
++ //DES round
++ #define DES_ROUND(left, right, ks) \
++ { \
++    temp = right ^ *(ks); \
++    left ^= sp2[(temp >> 24) & 0x3F]; \
++    left ^= sp4[(temp >> 16) & 0x3F]; \
++    left ^= sp6[(temp >> 8) & 0x3F]; \
++    left ^= sp8[temp & 0x3F]; \
++    temp = ROR32(right, 4) ^ *(ks + 1); \
++    left ^= sp1[(temp >> 24) & 0x3F]; \
++    left ^= sp3[(temp >> 16) & 0x3F]; \
++    left ^= sp5[(temp >> 8) & 0x3F]; \
++    left ^= sp7[temp & 0x3F]; \
++    temp = right; \
++    right = left; \
++    left = temp; \
++ }
++
++ //Permuted choice 1
++ #define DES_PC1(left, right) \
++ { \
++    uint32_t temp; \
++    temp = ((left >> 4) ^ right) & 0x0F0F0F0F; \
++    right ^= temp; \
++    left ^= (temp << 4); \
++    temp = ((right >> 16) ^ left) & 0x0000FFFF; \
++    left ^= temp; \
++    right ^= (temp << 16); \
++    temp = ((left >> 2) ^ right) & 0x33333333; \
++    right ^= temp; \
++    left ^= (temp << 2); \
++    temp = ((right >> 16) ^ left) & 0x0000FFFF; \
++    left ^= temp; \
++    right ^= (temp << 16); \
++    temp = ((left >> 1) ^ right) & 0x55555555; \
++    right ^= temp; \
++    left ^= (temp << 1); \
++    temp = ((right >> 8) ^ left) & 0x00FF00FF; \
++    left ^= temp; \
++    right ^= (temp << 8); \
++    temp = ((left >> 1) ^ right) & 0x55555555; \
++    right ^= temp; \
++    left ^= (temp << 1); \
++    temp = (left << 8) | ((right >> 20) & 0x000000F0); \
++    left = ((right << 20) & 0x0FF00000); \
++    left |= ((right << 4) & 0x000FF000); \
++    left |= ((right >> 12) & 0x00000FF0); \
++    left |= ((right >> 28) & 0x0000000F); \
++    right = temp >> 4; \
++ }
++
++ //Selection function 1
++ static const uint32_t sp1[64] =
++ {
++    0x01010400, 0x00000000, 0x00010000, 0x01010404, 0x01010004, 0x00010404, 0x00000004, 0x00010000,
++    0x00000400, 0x01010400, 0x01010404, 0x00000400, 0x01000404, 0x01010004, 0x01000000, 0x00000004,
++    0x00000404, 0x01000400, 0x01000400, 0x00010400, 0x00010400, 0x01010000, 0x01010000, 0x01000404,
++    0x00010004, 0x01000004, 0x01000004, 0x00010004, 0x00000000, 0x00000404, 0x00010404, 0x01000000,
++    0x00010000, 0x01010404, 0x00000004, 0x01010000, 0x01010400, 0x01000000, 0x01000000, 0x00000400,
++    0x01010004, 0x00010000, 0x00010400, 0x01000004, 0x00000400, 0x00000004, 0x01000404, 0x00010404,
++    0x01010404, 0x00010004, 0x01010000, 0x01000404, 0x01000004, 0x00000404, 0x00010404, 0x01010400,
++    0x00000404, 0x01000400, 0x01000400, 0x00000000, 0x00010004, 0x00010400, 0x00000000, 0x01010004
++ };
++
++ //Selection function 2
++ static const uint32_t sp2[64] =
++ {
++    0x80108020, 0x80008000, 0x00008000, 0x00108020, 0x00100000, 0x00000020, 0x80100020, 0x80008020,
++    0x80000020, 0x80108020, 0x80108000, 0x80000000, 0x80008000, 0x00100000, 0x00000020, 0x80100020,
++    0x00108000, 0x00100020, 0x80008020, 0x00000000, 0x80000000, 0x00008000, 0x00108020, 0x80100000,
++    0x00100020, 0x80000020, 0x00000000, 0x00108000, 0x00008020, 0x80108000, 0x80100000, 0x00008020,
++    0x00000000, 0x00108020, 0x80100020, 0x00100000, 0x80008020, 0x80100000, 0x80108000, 0x00008000,
++    0x80100000, 0x80008000, 0x00000020, 0x80108020, 0x00108020, 0x00000020, 0x00008000, 0x80000000,
++    0x00008020, 0x80108000, 0x00100000, 0x80000020, 0x00100020, 0x80008020, 0x80000020, 0x00100020,
++    0x00108000, 0x00000000, 0x80008000, 0x00008020, 0x80000000, 0x80100020, 0x80108020, 0x00108000
++ };
++
++ //Selection function 3
++ static const uint32_t sp3[64] =
++ {
++    0x00000208, 0x08020200, 0x00000000, 0x08020008, 0x08000200, 0x00000000, 0x00020208, 0x08000200,
++    0x00020008, 0x08000008, 0x08000008, 0x00020000, 0x08020208, 0x00020008, 0x08020000, 0x00000208,
++    0x08000000, 0x00000008, 0x08020200, 0x00000200, 0x00020200, 0x08020000, 0x08020008, 0x00020208,
++    0x08000208, 0x00020200, 0x00020000, 0x08000208, 0x00000008, 0x08020208, 0x00000200, 0x08000000,
++    0x08020200, 0x08000000, 0x00020008, 0x00000208, 0x00020000, 0x08020200, 0x08000200, 0x00000000,
++    0x00000200, 0x00020008, 0x08020208, 0x08000200, 0x08000008, 0x00000200, 0x00000000, 0x08020008,
++    0x08000208, 0x00020000, 0x08000000, 0x08020208, 0x00000008, 0x00020208, 0x00020200, 0x08000008,
++    0x08020000, 0x08000208, 0x00000208, 0x08020000, 0x00020208, 0x00000008, 0x08020008, 0x00020200
++ };
++
++ //Selection function 4
++ static const uint32_t sp4[64] =
++ {
++    0x00802001, 0x00002081, 0x00002081, 0x00000080, 0x00802080, 0x00800081, 0x00800001, 0x00002001,
++    0x00000000, 0x00802000, 0x00802000, 0x00802081, 0x00000081, 0x00000000, 0x00800080, 0x00800001,
++    0x00000001, 0x00002000, 0x00800000, 0x00802001, 0x00000080, 0x00800000, 0x00002001, 0x00002080,
++    0x00800081, 0x00000001, 0x00002080, 0x00800080, 0x00002000, 0x00802080, 0x00802081, 0x00000081,
++    0x00800080, 0x00800001, 0x00802000, 0x00802081, 0x00000081, 0x00000000, 0x00000000, 0x00802000,
++    0x00002080, 0x00800080, 0x00800081, 0x00000001, 0x00802001, 0x00002081, 0x00002081, 0x00000080,
++    0x00802081, 0x00000081, 0x00000001, 0x00002000, 0x00800001, 0x00002001, 0x00802080, 0x00800081,
++    0x00002001, 0x00002080, 0x00800000, 0x00802001, 0x00000080, 0x00800000, 0x00002000, 0x00802080
++ };
++
++ //Selection function 5
++ static const uint32_t sp5[64] =
++ {
++    0x00000100, 0x02080100, 0x02080000, 0x42000100, 0x00080000, 0x00000100, 0x40000000, 0x02080000,
++    0x40080100, 0x00080000, 0x02000100, 0x40080100, 0x42000100, 0x42080000, 0x00080100, 0x40000000,
++    0x02000000, 0x40080000, 0x40080000, 0x00000000, 0x40000100, 0x42080100, 0x42080100, 0x02000100,
++    0x42080000, 0x40000100, 0x00000000, 0x42000000, 0x02080100, 0x02000000, 0x42000000, 0x00080100,
++    0x00080000, 0x42000100, 0x00000100, 0x02000000, 0x40000000, 0x02080000, 0x42000100, 0x40080100,
++    0x02000100, 0x40000000, 0x42080000, 0x02080100, 0x40080100, 0x00000100, 0x02000000, 0x42080000,
++    0x42080100, 0x00080100, 0x42000000, 0x42080100, 0x02080000, 0x00000000, 0x40080000, 0x42000000,
++    0x00080100, 0x02000100, 0x40000100, 0x00080000, 0x00000000, 0x40080000, 0x02080100, 0x40000100
++ };
++
++ //Selection function 6
++ static const uint32_t sp6[64] =
++ {
++    0x20000010, 0x20400000, 0x00004000, 0x20404010, 0x20400000, 0x00000010, 0x20404010, 0x00400000,
++    0x20004000, 0x00404010, 0x00400000, 0x20000010, 0x00400010, 0x20004000, 0x20000000, 0x00004010,
++    0x00000000, 0x00400010, 0x20004010, 0x00004000, 0x00404000, 0x20004010, 0x00000010, 0x20400010,
++    0x20400010, 0x00000000, 0x00404010, 0x20404000, 0x00004010, 0x00404000, 0x20404000, 0x20000000,
++    0x20004000, 0x00000010, 0x20400010, 0x00404000, 0x20404010, 0x00400000, 0x00004010, 0x20000010,
++    0x00400000, 0x20004000, 0x20000000, 0x00004010, 0x20000010, 0x20404010, 0x00404000, 0x20400000,
++    0x00404010, 0x20404000, 0x00000000, 0x20400010, 0x00000010, 0x00004000, 0x20400000, 0x00404010,
++    0x00004000, 0x00400010, 0x20004010, 0x00000000, 0x20404000, 0x20000000, 0x00400010, 0x20004010
++ };
++
++ //Selection function 7
++ static const uint32_t sp7[64] =
++ {
++    0x00200000, 0x04200002, 0x04000802, 0x00000000, 0x00000800, 0x04000802, 0x00200802, 0x04200800,
++    0x04200802, 0x00200000, 0x00000000, 0x04000002, 0x00000002, 0x04000000, 0x04200002, 0x00000802,
++    0x04000800, 0x00200802, 0x00200002, 0x04000800, 0x04000002, 0x04200000, 0x04200800, 0x00200002,
++    0x04200000, 0x00000800, 0x00000802, 0x04200802, 0x00200800, 0x00000002, 0x04000000, 0x00200800,
++    0x04000000, 0x00200800, 0x00200000, 0x04000802, 0x04000802, 0x04200002, 0x04200002, 0x00000002,
++    0x00200002, 0x04000000, 0x04000800, 0x00200000, 0x04200800, 0x00000802, 0x00200802, 0x04200800,
++    0x00000802, 0x04000002, 0x04200802, 0x04200000, 0x00200800, 0x00000000, 0x00000002, 0x04200802,
++    0x00000000, 0x00200802, 0x04200000, 0x00000800, 0x04000002, 0x04000800, 0x00000800, 0x00200002
++ };
++
++ //Selection function 8
++ static const uint32_t sp8[64] =
++ {
++    0x10001040, 0x00001000, 0x00040000, 0x10041040, 0x10000000, 0x10001040, 0x00000040, 0x10000000,
++    0x00040040, 0x10040000, 0x10041040, 0x00041000, 0x10041000, 0x00041040, 0x00001000, 0x00000040,
++    0x10040000, 0x10000040, 0x10001000, 0x00001040, 0x00041000, 0x00040040, 0x10040040, 0x10041000,
++    0x00001040, 0x00000000, 0x00000000, 0x10040040, 0x10000040, 0x10001000, 0x00041040, 0x00040000,
++    0x00041040, 0x00040000, 0x10041000, 0x00001000, 0x00000040, 0x10040040, 0x00001000, 0x00041040,
++    0x10001000, 0x00000040, 0x10000040, 0x10040000, 0x10040040, 0x10000000, 0x00040000, 0x10001040,
++    0x00000000, 0x10041040, 0x00040040, 0x10000040, 0x10040000, 0x10001000, 0x10001040, 0x00000000,
++    0x10041040, 0x00041000, 0x00041000, 0x00001040, 0x00001040, 0x00040040, 0x10000000, 0x10041000
++ };
++
++ /**
++  * @brief Initialize a DES context using the supplied key
++  * @param[in] context Pointer to the DES context to initialize
++  * @param[in] key Pointer to the key
++  * @param[in] keyLen Length of the key (must be set to 8)
++  * @return Error code
++  **/
++
++ void desInit(DesContext *context, const uint8_t *key, uint32_t keyLen)
++ {
++    uint32_t i;
++    uint32_t c;
++    uint32_t d;
++
++    //Check parameters
++    if(!context || !key)
++       return;
++
++    //Invalid key length?
++    if(keyLen != 8)
++       return;
++
++    //Copy the key
++    c = LOAD32BE(key + 0);
++    d = LOAD32BE(key + 4);
++
++    //Permuted choice 1
++    DES_PC1(c, d);
++
++    //Generate the key schedule
++    for(i = 0; i < 16; i++)
++    {
++       //Individual blocks are shifted left
++       if(i == 0 || i == 1 || i == 8 || i == 15)
++       {
++          c = ROL28(c, 1);
++          d = ROL28(d, 1);
++       }
++       else
++       {
++          c = ROL28(c, 2);
++          d = ROL28(d, 2);
++       }
++
++       //Permuted choice 2
++       context->ks[2 * i] =
++          ((c << 4)  & 0x24000000) | ((c << 28) & 0x10000000) |
++          ((c << 14) & 0x08000000) | ((c << 18) & 0x02080000) |
++          ((c << 6)  & 0x01000000) | ((c << 9)  & 0x00200000) |
++          ((c >> 1)  & 0x00100000) | ((c << 10) & 0x00040000) |
++          ((c << 2)  & 0x00020000) | ((c >> 10) & 0x00010000) |
++          ((d >> 13) & 0x00002000) | ((d >> 4)  & 0x00001000) |
++          ((d << 6)  & 0x00000800) | ((d >> 1)  & 0x00000400) |
++          ((d >> 14) & 0x00000200) | ((d)       & 0x00000100) |
++          ((d >> 5)  & 0x00000020) | ((d >> 10) & 0x00000010) |
++          ((d >> 3)  & 0x00000008) | ((d >> 18) & 0x00000004) |
++          ((d >> 26) & 0x00000002) | ((d >> 24) & 0x00000001);
++
++       context->ks[2 * i + 1] =
++          ((c << 15) & 0x20000000) | ((c << 17) & 0x10000000) |
++          ((c << 10) & 0x08000000) | ((c << 22) & 0x04000000) |
++          ((c >> 2)  & 0x02000000) | ((c << 1)  & 0x01000000) |
++          ((c << 16) & 0x00200000) | ((c << 11) & 0x00100000) |
++          ((c << 3)  & 0x00080000) | ((c >> 6)  & 0x00040000) |
++          ((c << 15) & 0x00020000) | ((c >> 4)  & 0x00010000) |
++          ((d >> 2)  & 0x00002000) | ((d << 8)  & 0x00001000) |
++          ((d >> 14) & 0x00000808) | ((d >> 9)  & 0x00000400) |
++          ((d)       & 0x00000200) | ((d << 7)  & 0x00000100) |
++          ((d >> 7)  & 0x00000020) | ((d >> 3)  & 0x00000011) |
++          ((d << 2)  & 0x00000004) | ((d >> 21) & 0x00000002);
++    }
++ }
++
++
++ /**
++  * @brief Encrypt a 8-byte block using DES algorithm
++  * @param[in] context Pointer to the DES context
++  * @param[in] input Plaintext block to encrypt
++  * @param[out] output Ciphertext block resulting from encryption
++  **/
++
++ void desEncryptBlock(DesContext *context, const uint8_t *input, uint8_t *output)
++ {
++    uint32_t i;
++    uint32_t left;
++    uint32_t right;
++    uint32_t temp;
++
++    //Key schedule
++    uint32_t *ks = context->ks;
++
++    //Copy the plaintext from the input buffer
++    left = LOAD32BE(input + 0);
++    right = LOAD32BE(input + 4);
++
++    //Initial permutation
++    DES_IP(left, right);
++
++    //16 rounds of computation are needed
++    for(i = 0; i < 16; i++, ks += 2)
++    {
++       DES_ROUND(left, right, ks);
++    }
++
++    //Inverse IP permutation
++    DES_FP(right, left);
++
++    //Copy the resulting ciphertext
++    STORE32BE(right, output + 0);
++    STORE32BE(left, output + 4);
++ }
++
++
++ /**
++  * @brief Decrypt a 8-byte block using DES algorithm
++  * @param[in] context Pointer to the DES context
++  * @param[in] input Ciphertext block to decrypt
++  * @param[out] output Plaintext block resulting from decryption
++  **/
++
++ void desDecryptBlock(DesContext *context, const uint8_t *input, uint8_t *output)
++ {
++    uint32_t i;
++    uint32_t left;
++    uint32_t right;
++    uint32_t temp;
++
++    //Keys in the key schedule must be applied in reverse order
++    uint32_t *ks = context->ks + 30;
++
++    //Copy the ciphertext from the input buffer
++    left = LOAD32BE(input + 0);
++    right = LOAD32BE(input + 4);
++
++    //Initial permutation
++    DES_IP(left, right);
++
++    //16 rounds of computation are needed
++    for(i = 0; i < 16; i++, ks -= 2)
++    {
++       DES_ROUND(left, right, ks);
++    }
++
++    //Inverse IP permutation
++    DES_FP(right, left);
++
++    //Copy the resulting plaintext
++    STORE32BE(right, output + 0);
++    STORE32BE(left, output + 4);
++ }
+diff --git a/3rdparty/des/des.h b/3rdparty/des/des.h
+new file mode 100644
+index 0000000..be267fa
+--- /dev/null
++++ b/3rdparty/des/des.h
+@@ -0,0 +1,65 @@
++﻿ /**
++* @file des.h
++ * @brief DES (Data Encryption Standard)
++ *
++ * @section License
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ *
++ * Copyright (C) 2010-2021 Oryx Embedded SARL. All rights reserved.
++ *
++ * This file is part of CycloneCRYPTO Open.
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License
++ * as published by the Free Software Foundation; either version 2
++ * of the License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program; if not, write to the Free Software Foundation,
++ * Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
++ *
++ * @author Oryx Embedded SARL (www.oryx-embedded.com)
++ * @version 2.0.2
++ **/
++
++#ifndef _DES_H
++#define _DES_H
++
++#include <stdint.h>
++
++//DES block size
++#define DES_BLOCK_SIZE 8
++
++//C++ guard
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++
++	/**
++	 * @brief DES algorithm context
++	 **/
++
++	typedef struct
++	{
++		uint32_t ks[32];
++	} DesContext;
++
++
++	//DES related functions
++	void desInit(DesContext *context, const uint8_t *key, uint32_t keyLen);
++	void desEncryptBlock(DesContext *context, const uint8_t *input, uint8_t *output);
++	void desDecryptBlock(DesContext *context, const uint8_t *input, uint8_t *output);
++
++	//C++ guard
++	#ifdef __cplusplus
++}
++#endif
++
++#endif
+diff --git a/3rdparty/des/des.vcxproj b/3rdparty/des/des.vcxproj
+new file mode 100644
+index 0000000..449328a
+--- /dev/null
++++ b/3rdparty/des/des.vcxproj
+@@ -0,0 +1,45 @@
++﻿<?xml version="1.0" encoding="utf-8"?>
++<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
++    <Import Project="$(SolutionDir)common\vsprops\BaseProjectConfig.props" />
++    <Import Project="$(SolutionDir)common\vsprops\WinSDK.props" />
++    <PropertyGroup Label="Globals">
++        <ProjectGuid>{eb12076d-4cef-4d9d-8f34-5d0043798051}</ProjectGuid>
++    </PropertyGroup>
++    <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
++    <PropertyGroup Label="Configuration">
++        <ConfigurationType>StaticLibrary</ConfigurationType>
++        <PlatformToolset Condition="!$(Configuration.Contains(Clang))">$(DefaultPlatformToolset)</PlatformToolset>
++        <PlatformToolset Condition="$(Configuration.Contains(Clang))">ClangCL</PlatformToolset>
++        <CharacterSet>Unicode</CharacterSet>
++        <WholeProgramOptimization Condition="$(Configuration.Contains(Release))">true</WholeProgramOptimization>
++        <UseDebugLibraries Condition="$(Configuration.Contains(Debug))">true</UseDebugLibraries>
++        <UseDebugLibraries Condition="!$(Configuration.Contains(Debug))">false</UseDebugLibraries>
++    </PropertyGroup>
++    <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
++    <ImportGroup Label="ExtensionSettings" />
++    <ImportGroup Label="PropertySheets">
++        <Import Project="..\DefaultProjectRootDir.props" />
++        <Import Project="..\3rdparty.props" />
++        <Import Condition="$(Configuration.Contains(Debug))" Project="..\..\common\vsprops\CodeGen_Debug.props" />
++        <Import Condition="$(Configuration.Contains(Devel))" Project="..\..\common\vsprops\CodeGen_Devel.props" />
++        <Import Condition="$(Configuration.Contains(Release))" Project="..\..\common\vsprops\CodeGen_Release.props" />
++        <Import Condition="!$(Configuration.Contains(Release))" Project="..\..\common\vsprops\IncrementalLinking.props" />
++    </ImportGroup>
++    <PropertyGroup Label="UserMacros" />
++    <PropertyGroup>
++        <CodeAnalysisRuleSet>AllRules.ruleset</CodeAnalysisRuleSet>
++    </PropertyGroup>
++    <ItemDefinitionGroup>
++        <ClCompile>
++            <WarningLevel>TurnOffAllWarnings</WarningLevel>
++        </ClCompile>
++    </ItemDefinitionGroup>
++    <ItemGroup>
++        <ClCompile Include="des.cpp" />
++    </ItemGroup>
++    <ItemGroup>
++        <ClInclude Include="des.h" />
++    </ItemGroup>
++    <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
++    <ImportGroup Label="ExtensionTargets" />
++</Project>
+\ No newline at end of file
+diff --git a/cmake/SearchForStuff.cmake b/cmake/SearchForStuff.cmake
+index 8667bca..3481729 100644
+--- a/cmake/SearchForStuff.cmake
++++ b/cmake/SearchForStuff.cmake
+@@ -213,6 +213,7 @@ endif()
+ 
+ # Demangler for the debugger.
+ add_subdirectory(3rdparty/demangler EXCLUDE_FROM_ALL)
++add_subdirectory(3rdparty/des EXCLUDE_FROM_ALL)
+ 
+ # Symbol table parser.
+ add_subdirectory(3rdparty/ccc EXCLUDE_FROM_ALL)
+diff --git a/pcsx2/CDVD/CDVD.cpp b/pcsx2/CDVD/CDVD.cpp
+index 2f7cc12..df26f43 100644
+--- a/pcsx2/CDVD/CDVD.cpp
++++ b/pcsx2/CDVD/CDVD.cpp
+@@ -24,6 +24,7 @@
+ #include "DebugTools/PineMachine.h"
+ #include "DebugTools/PineTrace.h"
+ #endif
++#include "des.h"
+ 
+ #include "common/ARCADE.h"
+ #include "common/BitUtils.h"
+@@ -33,8 +34,10 @@
+ #include "common/StringUtil.h"
+ #include "common/Threading.h"
+ 
++#include <algorithm>
+ #include <cctype>
+ #include <ctime>
++#include <type_traits>
+ #ifndef _WIN32
+ #include <time.h>
+ #endif
+@@ -45,6 +48,20 @@ cdvdStruct cdvd;
+ u32 PS2CLK = PS2CLK_DEFAULT;
+ u32 PSXCLK = 36864000;
+ 
++static u32 cdvdDvdVideoEdcCrc32(const u8* data, u32 size)
++{
++	// DVD raw-sector EDC uses polynomial x^32 + x^31 + x^4 + 1, initial value 0.
++	// This covers the 4-byte sector ID, 2-byte IED, 6-byte CPR_MAI, and 2048 data bytes.
++	u32 crc = 0;
++	for (u32 i = 0; i < size; i++)
++	{
++		crc ^= static_cast<u32>(data[i]) << 24;
++		for (u32 bit = 0; bit < 8; bit++)
++			crc = (crc << 1) ^ ((crc & 0x80000000u) ? 0x80000011u : 0u);
++	}
++	return crc;
++}
++
+ static constexpr s32 GMT9_OFFSET_SECONDS = 9 * 60 * 60; // 32400
+ 
+ static constexpr u8 monthmap[13] = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
+@@ -67,8 +84,124 @@ static bool s_nvram_dirty = false;
+ 
+ static constexpr u32 DEFAULT_MECHA_VERSION = 0x00020603;
+ static constexpr u32 ARCADE_MECHA_VERSION = 0x0104020a; // from a COH-H31100: `0A 02 04 01`
++static constexpr u8 ARCADE_KELF_OVERRIDE_APPLICATION_TYPE = 0x07;
++static constexpr size_t ARCADE_KELF_OVERRIDE_KEY_SIZE = 16;
+ static u32 s_mecha_version = 0;
+ 
++#pragma pack(push, 1)
++struct KeyStore
++{
++	uint8_t CardKeyLow[3][8];
++	uint8_t CardKeyHi[3][8];
++	uint8_t CardKey2Low[3][8];
++	uint8_t CardKey2Hi[3][8];
++	uint8_t CardIV[3][8];
++	uint8_t CardIV2[3][8];
++	uint8_t KbitMasterKey[16];
++	uint8_t KcMasterKey[16];
++	uint8_t KbitIv[8];
++	uint8_t KcIv[8];
++	uint8_t icvps2LowKey[16];
++	uint8_t icvps2HiKey[16];
++	uint8_t icvps2LowIV[8];
++	uint8_t icvps2HiIV[8];
++	uint8_t SignatureMasterKey[8];
++	uint8_t SignatureHashKey[8];
++	uint8_t RootSigHashKey[16];
++	uint8_t RootSigMasterKey[8];
++	uint8_t ContentIV[8];
++	uint8_t ContentTableIV[8];
++	uint8_t ChallengeIV[8];
++};
++#pragma pack(pop)
++KeyStore g_keyStore;
++
++uint16_t g_EncryptedKeyStore[0x200] = {
++	/* SHA256: 04bcc6b13827829fb5cc8dbd86420d30f69a2bfd3b7719398b341e15368bd365 */
++};
++
++uint32_t ks_index = 0;
++
++class ks_reg
++{
++public:
++	ks_reg() {}
++
++	operator uint16_t() { return g_EncryptedKeyStore[ks_index++]; }
++};
++ks_reg ks_data;
++
++uint16_t g_MemoryCardKeyIndexes[72] = {
++	0x0018, 0xFFFF, 0xFFFF, 0x001C, 0xFFFF, 0xFFFF, 0x0020, 0xFFFF, 0xFFFF, 0x0024, 0xFFFF, 0xFFFF, 0x0028, 0xFFFF, 0xFFFF, 0x002C, 0xFFFF, 0xFFFF,
++	0x0030, 0x0048, 0x0060, 0x0034, 0x004C, 0x0064, 0x0038, 0x0050, 0x0068, 0x003C, 0x0054, 0x006C, 0x0040, 0x0058, 0x0070, 0x0044, 0x005C, 0x0074,
++	0x0000, 0x1000, 0x1001, 0x0004, 0x1002, 0x1003, 0x0008, 0x1004, 0x1005, 0x000C, 0x1006, 0x1007, 0x0010, 0x1008, 0x1009, 0x0014, 0x100A, 0x100B,
++	0x0090, 0x00A8, 0x00A8, 0x0094, 0x00AC, 0x00AC, 0x0098, 0x00B0, 0x00B0, 0x009C, 0x00B4, 0x00B4, 0x00A0, 0x00B8, 0x00B8, 0x00A4, 0x00BC, 0x00BC};
++
++uint16_t g_KelfKeysIndex[4] = {0x110, 0x110, 0xC4, 0x15C};
++
++uint16_t g_cardKeyStore[48] = {
++	/* SHA256: fef2015096181409b25fb4c4cd0e0fc48ca73c6ea845c0ed785c06bf9becd84e */
++};
++
++uint8_t g_KeyStoreKey[16] = {/* SHA256: f7c9233b37a7662a882eca096f43b35af74b3de6030c1ad5185692332e96aecb */};
++
++uint8_t MG_IV_NULL[8] = {0};
++
++u8 temp_mechaver[4] = {0, 0, 0, 0};
++
++static bool cdvdReadMechaKeyFile(const std::string& filename, const char* description, void* data, size_t expected_size)
++{
++	if (filename.empty())
++		return false;
++
++	Error error;
++	const std::string path = Path::Canonicalize(filename);
++	auto fp = FileSystem::OpenManagedCFileTryIgnoreCase(path.c_str(), "rb", &error);
++	if (!fp)
++	{
++		if (data)
++			ERROR_LOG("Failed to open {} file at {}: {}", description, path, error.GetDescription());
++		return false;
++	}
++
++	if (std::fseek(fp.get(), 0, SEEK_END) != 0 || std::ftell(fp.get()) != static_cast<long>(expected_size) ||
++		std::fseek(fp.get(), 0, SEEK_SET) != 0)
++	{
++		if (data)
++			ERROR_LOG("Invalid {} file size at {}: expected {} bytes", description, path, expected_size);
++		return false;
++	}
++
++	if (data && std::fread(data, 1, expected_size, fp.get()) != expected_size)
++	{
++		ERROR_LOG("Failed to read {} file at {}: {}", description, path, error.GetDescription());
++		return false;
++	}
++
++	return true;
++}
++
++bool cdvdHasCompleteMechaKeyset()
++{
++	return cdvdReadMechaKeyFile(Path::Combine(EmuFolders::Bios, "civ.bin"), "Challenge IV", nullptr, 8) &&
++		cdvdReadMechaKeyFile(Path::Combine(EmuFolders::Bios, "cks.bin"), "Card Key Store", nullptr, sizeof(g_cardKeyStore)) &&
++		cdvdReadMechaKeyFile(Path::Combine(EmuFolders::Bios, "eks.bin"), "Encrypted Key Store", nullptr, sizeof(g_EncryptedKeyStore)) &&
++		cdvdReadMechaKeyFile(Path::Combine(EmuFolders::Bios, "kek.bin"), "Key Store Key", nullptr, sizeof(g_KeyStoreKey));
++}
++
++static bool cdvdLoadMechaKeyFiles()
++{
++	return cdvdReadMechaKeyFile(Path::Combine(EmuFolders::Bios, "civ.bin"), "Challenge IV", nullptr, 8) &&
++		cdvdReadMechaKeyFile(Path::Combine(EmuFolders::Bios, "eks.bin"), "Encrypted Key Store", g_EncryptedKeyStore, sizeof(g_EncryptedKeyStore)) &&
++		cdvdReadMechaKeyFile(Path::Combine(EmuFolders::Bios, "cks.bin"), "Card Key Store", g_cardKeyStore, sizeof(g_cardKeyStore)) &&
++		cdvdReadMechaKeyFile(Path::Combine(EmuFolders::Bios, "kek.bin"), "Key Store Key", g_KeyStoreKey, sizeof(g_KeyStoreKey));
++}
++
++u32 getCdvdOffset()
++{
++	return 0; // only arcade game entries in Reliquary set an offset
++}
++
+ static __fi void SetSCMDResultSize(u8 size) noexcept
+ {
+ 	cdvd.SCMDResultCnt = size;
+@@ -190,7 +323,30 @@ static void cdvdCreateNewNVM()
+ 	if (((BiosVersion >> 8) == 2) && ((BiosVersion & 0xff) != 10)) // bios >= 200, except of 0x210 for PSX2 DESR
+ 		std::memcpy(&s_nvram[nvmLayout->regparams], PStwoRegionDefaults[BiosRegion], 12);
+ 
+-	static constexpr u8 ILinkID_Data[8] = {0x00, 0xAC, 0xFF, 0xFF, 0xFF, 0xFF, 0xB9, 0x86};
++	u8 ILinkID_Data[8] = {0x00, 0xAC, 0xFF, 0xFF, 0xFF, 0xFF, 0xB9, 0x86};
++
++	if (!std::string().empty())
++	{
++		auto fp = FileSystem::OpenManagedCFile(std::string().c_str(), "rb");
++		if (fp && FileSystem::FSize64(fp.get()) >= 8)
++		{
++			if (FileSystem::FSize64(fp.get()) == 0x400)
++			{
++				// NVM dump given for ILINK ID
++				// MAME ROMs will only have the NVM dump available so this is required for compatibility.
++				std::fseek(fp.get(), 0x1e0, SEEK_SET);
++				std::fread(ILinkID_Data, 1, 8, fp.get());
++				Console.WriteLn("ILink ID is nvram dump, please use NvRamFile in .py2 instead");
++			}
++			else if (FileSystem::FSize64(fp.get()) == 8)
++			{
++				// Only ILink ID provided
++				std::fread(ILinkID_Data, 1, 8, fp.get());
++				Console.WriteLn("ILink ID found");
++			}
++		}
++	}
++	
+ 	std::memcpy(&s_nvram[nvmLayout->ilinkId], ILinkID_Data, sizeof(ILinkID_Data));
+ 	if (nvmlayouts[1].biosVer <= BiosVersion)
+ 	{
+@@ -206,6 +362,10 @@ static void cdvdCreateNewNVM()
+ 
+ static std::string cdvdGetNVRAMPath()
+ {
++	if (!std::string().empty())
++	{
++		return std::string();
++	}
+ 	return Path::ReplaceExtension(BiosPath, "nvm");
+ }
+ 
+@@ -250,6 +410,19 @@ void cdvdLoadNVRAM()
+ 			error.GetDescription());
+ 		fp.reset();
+ 		fp = FileSystem::OpenManagedCFileTryIgnoreCase(mecfile.c_str(), "wb");
++
++		u8 version[4];
++		
++		int index = ((BiosVersion >> 8) - 1) * 10 + ((BiosVersion & 0xff) / 10);
++		if ((index > 13) || (index < 0))
++			index = 13;
++
++		memcpy(version, &RomverMecha[index], 4);
++		if (BiosRegion < 8)
++			version[0] = BiosRegion;
++
++		memcpy(&s_mecha_version, version, 4);
++		
+ 		if (!fp || std::fwrite(&s_mecha_version, sizeof(s_mecha_version), 1, fp.get()) != 1)
+ 			Host::ReportErrorAsync("Error", "Failed to write MEC file. Check your BIOS setup/permission settings.");
+ 	}
+@@ -359,7 +532,7 @@ static void cdvdWriteModelNumber(const u8* num, s32 part)
+ 
+ static void cdvdReadRegionParams(u8* num)
+ {
+-	cdvdReadNVM(num, getNvmLayout()->regparams, 8);
++	cdvdReadNVM(num, getNvmLayout()->regparams, 12);
+ }
+ static void cdvdWriteRegionParams(const u8* num)
+ {
+@@ -685,19 +858,21 @@ void cdvdGetDiscInfo(std::string* out_serial, std::string* out_elf_path, std::st
+ 		*out_region = vmode;
+ }
+ 
+-void cdvdReadKey(u8, u16, u32 arg2, u8* key)
++void cdvdReadKey(u8 arg0, u16 arg1, u32 arg2, u8* key)
+ {
+ 	const std::string DiscSerial = VMManager::GetDiscSerial();
+ 
+ 	s32 numbers = 0, letters = 0;
+ 	u32 key_0_3;
+ 	u8 key_4, key_14;
++	u32 cdvdOffset;
+ 
+ 	// clear key values
+ 	memset(key, 0, 16);
+ 
+ 	if (!DiscSerial.empty())
+ 	{
++		DevCon.WriteLn(Color_Green, "DiscSerial = %s, arg0=0x%x, arg1=0x%x, arg2=%d", DiscSerial.c_str(), arg0, arg1, arg2);
+ 		// convert the number characters to a real 32 bit number
+ 		numbers = StringUtil::FromChars<s32>(std::string_view(DiscSerial).substr(5, 5)).value_or(0);
+ 
+@@ -724,7 +899,11 @@ void cdvdReadKey(u8, u16, u32 arg2, u8* key)
+ 	switch (arg2)
+ 	{
+ 		case 75:
+-			key[14] = key_14;
++			key[10] = 0x10; // DNAS_ID[0]
++			key[11] = 0x11; // DNAS_ID[1]
++			key[12] = 0x12; // DNAS_ID[2]
++			key[13] = 0x13; // DNAS_ID[3]
++			key[14] = key_14; // DNAS_ID[4]
+ 			key[15] = 0x05;
+ 			break;
+ 
+@@ -733,11 +912,24 @@ void cdvdReadKey(u8, u16, u32 arg2, u8* key)
+ 			//          break;
+ 
+ 		case 4246:
+-			// 0x0001F2F707 = sector 0x0001F2F7  dec 0x07
+-			key[0] = 0x07;
+-			key[1] = 0xF7;
+-			key[2] = 0xF2;
+-			key[3] = 0x01;
++			cdvdOffset = getCdvdOffset();
++			if (cdvdOffset)
++			{
++				key[0] = (cdvdOffset >> 24) & 0xff;
++				key[1] = (cdvdOffset >> 16) & 0xff;
++				key[2] = (cdvdOffset >> 8) & 0xff;
++				key[3] = (cdvdOffset >> 0) & 0xff;
++			}
++			else
++			{
++				Console.Warning("cdvdReadKey : Unknown cdvdOffset for %s", DiscSerial.c_str());
++				// DVD Player Version 2.10 (Australia) [PBPX-95209]
++				// 0x0001F2F707 = sector 0x0001F2F7  dec 0x07 / 127735
++				key[0] = 0x07; // SUB_ID[0]
++				key[1] = 0xF7; // SUB_ID[1] / LBA[2]
++				key[2] = 0xF2; // SUB_ID[2] / LBA[1]
++				key[3] = 0x01; // SUB_ID[3] / LBA[0]
++			}
+ 			key[4] = 0x00;
+ 			key[15] = 0x01;
+ 			break;
+@@ -917,6 +1109,7 @@ static u32 cdvdRotationTime(CDVD_MODE_TYPE mode)
+ 		{
+ 			case CDVD_TYPE_DETCTDVDS:
+ 			case CDVD_TYPE_PS2DVD:
++			case CDVD_TYPE_DVDV:
+ 			case CDVD_TYPE_DETCTDVDD:
+ 				numSectors = 2298496;
+ 
+@@ -959,6 +1152,7 @@ static uint cdvdBlockReadTime(CDVD_MODE_TYPE mode) noexcept
+ 		{
+ 			case CDVD_TYPE_DETCTDVDS:
+ 			case CDVD_TYPE_PS2DVD:
++			case CDVD_TYPE_DVDV:
+ 			case CDVD_TYPE_DETCTDVDD:
+ 				numSectors = 2298496;
+ 				u32 layer1Start;
+@@ -987,6 +1181,164 @@ static uint cdvdBlockReadTime(CDVD_MODE_TYPE mode) noexcept
+ 	return static_cast<int>(cycles);
+ }
+ 
++void readKeyStore(int idx_set)
++{
++	uint16_t* ks = (uint16_t*)&g_keyStore;
++
++	uint32_t keyOffset = 0;
++	for (int i = 0; i < 18; ++i)
++	{
++		uint16_t keyIdx = g_MemoryCardKeyIndexes[18 * idx_set + i];
++		if (keyIdx >= 0x200)
++		{
++			if (keyIdx == 0xFFFF)
++			{
++				ks[keyOffset++] = 0;
++				ks[keyOffset++] = 0;
++				ks[keyOffset++] = 0;
++				ks[keyOffset++] = 0;
++			}
++			else
++			{
++				ks[keyOffset++] = g_cardKeyStore[4 * (uint8_t)keyIdx];
++				ks[keyOffset++] = g_cardKeyStore[4 * (uint8_t)keyIdx + 1];
++				ks[keyOffset++] = g_cardKeyStore[4 * (uint8_t)keyIdx + 2];
++				ks[keyOffset++] = g_cardKeyStore[4 * (uint8_t)keyIdx + 3];
++			}
++		}
++		else
++		{
++			ks_index = keyIdx;
++
++			ks[keyOffset++] = ks_data;
++			ks[keyOffset++] = ks_data;
++			ks[keyOffset++] = ks_data;
++			ks[keyOffset++] = ks_data;
++		}
++	}
++
++	ks_index = g_KelfKeysIndex[idx_set];
++	for (int j = 0; j < 19; ++j)
++	{
++		ks[keyOffset++] = ks_data;
++		ks[keyOffset++] = ks_data;
++		ks[keyOffset++] = ks_data;
++		ks[keyOffset++] = ks_data;
++	}
++
++	ks_index = 192;
++	ks[keyOffset++] = ks_data;
++	ks[keyOffset++] = ks_data;
++	ks[keyOffset++] = ks_data;
++	ks[keyOffset++] = ks_data;
++}
++
++static void desEncrypt(void* key, void* data)
++{
++	DesContext dc;
++	desInit(&dc, (uint8_t*)key, 8);
++	desEncryptBlock(&dc, (uint8_t*)data, (uint8_t*)data);
++}
++
++static void desDecrypt(void* key, void* data)
++{
++	DesContext dc;
++	desInit(&dc, (uint8_t*)key, 8);
++	desDecryptBlock(&dc, (uint8_t*)data, (uint8_t*)data);
++}
++
++static void doubleDesEncrypt(void* key, void* data)
++{
++	desEncrypt(key, data);
++	desDecrypt(&((uint8_t*)key)[8], data);
++	desEncrypt(key, data);
++}
++
++static void doubleDesDecrypt(void* key, void* data)
++{
++	desDecrypt(key, data);
++	desEncrypt(&((uint8_t*)key)[8], data);
++	desDecrypt(key, data);
++}
++
++static void xor_bit(const void* a, const void* b, void* Result, size_t Length)
++{
++	size_t i;
++	for (i = 0; i < Length; i++)
++	{
++		((uint8_t*)Result)[i] = ((uint8_t*)a)[i] ^ ((uint8_t*)b)[i];
++	}
++}
++
++static void printChunk(uint8_t* chunks, size_t length)
++{
++	for (size_t i = 0; i < length; ++i)
++	{
++		printf("%02X", chunks[i]);
++	}
++}
++
++void readAndDecryptKeyStore(SecurityKeyStoreMode keyStoreMode)
++{
++	uint8_t* ks = (uint8_t*)&g_keyStore;
++
++	readKeyStore(static_cast<int>(keyStoreMode));
++	for (int i = 0; i < 38; ++i)
++		doubleDesDecrypt(g_KeyStoreKey, &ks[i * 8]);
++
++	uint8_t consoleID[8];
++	cdvdReadConsoleID(consoleID);
++
++	uint8_t iLinkID[8];
++	cdvdReadILinkID(iLinkID);
++
++	uint8_t icvps2Seed[8];
++	xor_bit(iLinkID, consoleID, icvps2Seed, 8);
++
++	uint8_t icvps2LowSeed[8];
++	xor_bit(icvps2Seed, g_keyStore.icvps2LowIV, icvps2LowSeed, 8);
++
++	uint8_t icvps2HiSeed[8];
++	xor_bit(icvps2Seed, g_keyStore.icvps2HiIV, icvps2HiSeed, 8);
++
++	doubleDesEncrypt(g_keyStore.icvps2LowKey, icvps2LowSeed);
++	doubleDesEncrypt(g_keyStore.icvps2HiKey, icvps2HiSeed);
++
++	memcpy(cdvd.icvps2Key, icvps2LowSeed, 8);
++	memcpy(&cdvd.icvps2Key[8], icvps2HiSeed, 8);
++
++	// Print Calculated Keystore
++	printf("===== KEYSTORE =====\n\n");
++	printf("MG_CARDKEY_0="); printChunk(g_keyStore.CardKeyLow[0], 8); printChunk(g_keyStore.CardKeyHi[0], 8); printf("\n");
++	printf("MG_CARDIV_0="); printChunk(g_keyStore.CardIV[0], 8); printf("\n");
++	printf("MG_CARDKEY2_0="); printChunk(g_keyStore.CardKey2Low[0], 8); printChunk(g_keyStore.CardKey2Hi[0], 8); printf("\n");
++	printf("MG_CARDIV2_0="); printChunk(g_keyStore.CardIV2[0], 8); printf("\n");
++
++	printf("MG_CARDKEY_1="); printChunk(g_keyStore.CardKeyLow[1], 8); printChunk(g_keyStore.CardKeyHi[1], 8); printf("\n");
++	printf("MG_CARDIV_1="); printChunk(g_keyStore.CardIV[1], 8); printf("\n");
++	printf("MG_CARDKEY2_1="); printChunk(g_keyStore.CardKey2Low[1], 8); printChunk(g_keyStore.CardKey2Hi[1], 8); printf("\n");
++	printf("MG_CARDIV2_1="); printChunk(g_keyStore.CardIV2[1], 8); printf("\n");
++
++	printf("MG_CARDKEY_2="); printChunk(g_keyStore.CardKeyLow[2], 8); printChunk(g_keyStore.CardKeyHi[2], 8); printf("\n");
++	printf("MG_CARDIV_2="); printChunk(g_keyStore.CardIV[2], 8); printf("\n");
++	printf("MG_CARDKEY2_2="); printChunk(g_keyStore.CardKey2Low[2], 8); printChunk(g_keyStore.CardKey2Hi[2], 8); printf("\n");
++	printf("MG_CARDIV2_2="); printChunk(g_keyStore.CardIV2[2], 8); printf("\n");
++
++
++	printf("MG_KBIT_MASTER_KEY="); printChunk(g_keyStore.KbitMasterKey, 16); printf("\n");
++	printf("MG_KC_MASTER_KEY="); printChunk(g_keyStore.KcMasterKey, 16); printf("\n");
++	printf("MG_KBIT_IV="); printChunk(g_keyStore.KbitIv, 8); printf("\n");
++	printf("MG_KC_IV="); printChunk(g_keyStore.KcIv, 8); printf("\n");
++	printf("MG_SIG_MASTER_KEY="); printChunk(g_keyStore.SignatureMasterKey, 8); printf("\n");
++	printf("MG_SIG_HASH_KEY="); printChunk(g_keyStore.SignatureHashKey, 8); printf("\n");
++	printf("MG_ROOTSIG_HASH_KEY="); printChunk(g_keyStore.RootSigHashKey, 16); printf("\n");
++	printf("MG_ROOTSIG_MASTER_KEY="); printChunk(g_keyStore.RootSigMasterKey, 8); printf("\n");
++	printf("MG_CONTENT_IV="); printChunk(g_keyStore.ContentIV, 8); printf("\n");
++	printf("MG_CONTENT_TABLE_IV="); printChunk(g_keyStore.ContentTableIV, 8); printf("\n");
++	printf("MG_CHALLENGE_IV="); printChunk(g_keyStore.ChallengeIV, 8); printf("\n");
++	printf("\n====== END KEYSTORE =====\n\n");
++}
++
+ void cdvdReset()
+ {
+ 	std::memset(&cdvd, 0, sizeof(cdvd));
+@@ -1026,7 +1378,7 @@ void cdvdReset()
+ 
+ 	DevCon.WriteLn(Color_StrongGreen, "DST: %s Time", configParams2.daylightSavings ? "Summer" : "Winter");
+ 	DevCon.WriteLn(Color_StrongGreen, "Time Format: %s-Hour", configParams2.timeFormat ? "12" : "24");
+- 	DevCon.WriteLn(Color_StrongGreen, "Date Format: %s", configParams2.dateFormat ? (configParams2.dateFormat == 2 ? "DD/MM/YYYY" : "MM/DD/YYYY") : "YYYY/MM/DD");
++	DevCon.WriteLn(Color_StrongGreen, "Date Format: %s", configParams2.dateFormat ? (configParams2.dateFormat == 2 ? "DD/MM/YYYY" : "MM/DD/YYYY") : "YYYY/MM/DD");
+ 	DevCon.WriteLn(Color_StrongGreen, "System Time Basis: %s",
+ 				   EmuConfig.ManuallySetRealTimeClock ? "Manual RTC" : g_InputRecording.isActive() ? "Default Input Recording Time" : "Operating System Time");
+ 
+@@ -1106,6 +1458,38 @@ void cdvdReset()
+ 				   resulting_tm.tm_hour, resulting_tm.tm_min, resulting_tm.tm_sec);
+ 
+ 	cdvdCtrlTrayClose();
++
++	if (cdvdLoadMechaKeyFiles())
++	{
++		cdvd.mecha_hle = false;
++
++		readAndDecryptKeyStore(SecurityKeyStoreMode::Retail); // 0: dev, 1: retail, 2: proto?, 3: arcade
++		cdvd.mecha_state = MECHA_STATE_READY;
++	}
++	else
++	{
++		cdvd.mecha_hle = true;
++		cdvd.mecha_state = MECHA_STATE_READY;
++		cdvd.mg_size = 0;
++		cdvd.mg_maxsize = 0;
++		cdvd.mg_datatype = 0;
++		std::memset(cdvd.mg_kbit, 0, sizeof(cdvd.mg_kbit));
++		std::memset(cdvd.mg_kcon, 0, sizeof(cdvd.mg_kcon));
++	}
++	std::memcpy(temp_mechaver, &s_mecha_version, 4);
++
++	// Patch the region on Deckard Slims (75k+)
++	if ((BiosVersion >= 0x214) && (temp_mechaver[1] == 6) && (temp_mechaver[2] >= 6)) // 220 bios and up, mecha >= 6.6
++	{
++		u8 RegionParams[12];
++		cdvdReadRegionParams(&RegionParams[0]);
++		if ((RegionParams[0] != 0) && (RegionParams[5] != 0))
++		{
++			eeMem->ROM[0x7ff04] = RegionParams[0];
++			eeMem->ROM[0x7ff52] = RegionParams[5];
++		}
++		Console.WriteLn("Patching ROM with PS2 region code %c, PS1 region code %c", RegionParams[0], RegionParams[5]);
++	}
+ }
+ 
+ bool SaveStateBase::cdvdFreeze()
+@@ -1246,22 +1630,18 @@ int cdvdReadSector()
+ 		mdest[4] = 0;
+ 		mdest[5] = 0;
+ 
+-		// sector CPR_MAI (not calculated at present)
+-		mdest[6] = 0;
+-		mdest[7] = 0;
+-		mdest[8] = 0;
+-		mdest[9] = 0;
+-		mdest[10] = 0;
+-		mdest[11] = 0;
++		// sector CPR_MAI (not present in 2048-byte ISO images)
++		std::memset(&mdest[6], 0, 6);
+ 
+ 		// normal 2048 bytes of sector data
+ 		memcpy(&mdest[12], &cdr.Transfer[0], 2048);
+ 
+-		// 4 bytes of edc (not calculated at present)
+-		mdest[2060] = 0;
+-		mdest[2061] = 0;
+-		mdest[2062] = 0;
+-		mdest[2063] = 0;
++		// DVD sector EDC covers the sector ID, IED, CPR_MAI, and 2048 bytes of data.
++		const u32 edc = cdvdDvdVideoEdcCrc32(mdest, 2060);
++		mdest[2060] = static_cast<u8>(edc);
++		mdest[2061] = static_cast<u8>(edc >> 8);
++		mdest[2062] = static_cast<u8>(edc >> 16);
++		mdest[2063] = static_cast<u8>(edc >> 24);
+ 	}
+ 	else
+ 	{
+@@ -2528,114 +2908,958 @@ static __fi void cdvdWrite14(u8 rt)
+ 		Console.Warning("*PCSX2*: Unimplemented PS1 mode DISC SPEED = STANDARD");
+ }
+ 
+-static __fi void fail_pol_cal()
++MECHA_RESULT generateCardChallenge()
+ {
+-	Console.Error("[MG] ERROR - Make sure the file is already decrypted!!!");
+-	cdvd.SCMDResultBuff[0] = 0x80;
++	uint8_t cardIVSeed[8];
++	xor_bit(cdvd.memcard_iv, cdvd.memcard_seed, cardIVSeed, 8);
++
++	xor_bit(g_keyStore.CardIV[cdvd.cardKeyIndex], cardIVSeed, cdvd.memcard_key, 8);
++	xor_bit(g_keyStore.CardIV2[cdvd.cardKeyIndex], cardIVSeed, &cdvd.memcard_key[8], 8);
++
++	uint8_t key1[16];
++	memcpy(key1, g_keyStore.CardKeyLow[cdvd.cardKeyIndex], 8);
++	memcpy(&key1[8], g_keyStore.CardKeyHi[cdvd.cardKeyIndex], 8);
++
++	uint8_t key2[16];
++	memcpy(key2, g_keyStore.CardKey2Low[cdvd.cardKeyIndex], 8);
++	memcpy(&key2[8], g_keyStore.CardKey2Hi[cdvd.cardKeyIndex], 8);
++
++	doubleDesEncrypt(key1, cdvd.memcard_key);
++	doubleDesEncrypt(key2, &cdvd.memcard_key[8]);
++
++	for (int i = 0; i < 8; i++)
++		cdvd.memcard_random[i] = rand();
++
++	xor_bit(g_keyStore.ChallengeIV, cdvd.memcard_random, cdvd.memcard_challenge1, 8);
++	doubleDesEncrypt(cdvd.memcard_key, cdvd.memcard_challenge1);
++
++	xor_bit(cdvd.memcard_nonce, cdvd.memcard_challenge1, cdvd.memcard_challenge2, 8);
++	doubleDesEncrypt(cdvd.memcard_key, cdvd.memcard_challenge2);
++
++	xor_bit(cdvd.memcard_iv, cdvd.memcard_challenge2, cdvd.memcard_challenge3, 8);
++	doubleDesEncrypt(cdvd.memcard_key, cdvd.memcard_challenge3);
++
++	return MECHA_RESULT_CARD_CHALLANGE_GENERATED;
+ }
+ 
+-static void cdvdWrite16(u8 rt) // SCOMMAND
++MECHA_RESULT verifyCardChallenge()
+ {
++	uint8_t rp1[8];
++	memcpy(rp1, cdvd.memcard_reponse1, 8);
++	doubleDesDecrypt(cdvd.memcard_key, rp1);
++	xor_bit(rp1, g_keyStore.ChallengeIV, rp1, 8);
++	if (memcmp(cdvd.memcard_nonce, rp1, 8) != 0)
+ 	{
+-		//	cdvdTN	diskInfo;
+-		//	cdvdTD	trackInfo;
+-		//	int i, lbn, type, min, sec, frm, address;
+-		int address;
+-		u8 tmp;
++		Console.Error("Invalid response1");
++		return MECHA_RESULT_FAILED;
++	}
++	uint8_t rp2[8];
++	memcpy(rp2, cdvd.memcard_reponse2, 8);
++	doubleDesDecrypt(cdvd.memcard_key, rp2);
++	xor_bit(rp2, cdvd.memcard_reponse1, rp2, 8);
++	if (memcmp(cdvd.memcard_random, rp2, 8) != 0)
++	{
++		Console.Error("Invalid response2");
++		return MECHA_RESULT_FAILED;
++	}
++	uint8_t rp3[8];
++	memcpy(rp3, cdvd.memcard_reponse3, 8);
++	doubleDesDecrypt(cdvd.memcard_key, rp3);
++	xor_bit(cdvd.memcard_reponse2, rp3, cdvd.CardKey[cdvd.cardKeySlot], 8);
++	return MECHA_RESULT_CARD_VERIFIED;
++}
+ 
+-		CDVD_LOG("cdvdWrite16: SCMD %s (%x) (ParamP = %x)", sCmdName[rt], rt, cdvd.SCMDParamPos);
++static bool ReadArcadeKelfOverrideKey(const std::string& configured_path, const char* description, u8* key)
++{
++	if (configured_path.empty())
++	{
++		Console.Error("%s file is required for arcade KELF application type 0x%02X", description, ARCADE_KELF_OVERRIDE_APPLICATION_TYPE);
++		return false;
++	}
+ 
+-		cdvd.sCommand = rt;
+-		std::memset(&cdvd.SCMDResultBuff[0], 0, sizeof(cdvd.SCMDResultBuff));
++	Error error;
++	const std::string path = Path::Canonicalize(configured_path);
++	auto fp = FileSystem::OpenManagedCFileTryIgnoreCase(path.c_str(), "rb", &error);
++	if (!fp)
++	{
++		Console.Error("Failed to open %s file '%s': %s", description, path.c_str(), error.GetDescription().c_str());
++		return false;
++	}
+ 
+-		switch (rt)
++	const size_t bytes_read = std::fread(key, 1, ARCADE_KELF_OVERRIDE_KEY_SIZE, fp.get());
++	if (bytes_read != ARCADE_KELF_OVERRIDE_KEY_SIZE)
++	{
++		Console.Error("Failed to read %s file '%s': expected %zu bytes, got %zu", description, path.c_str(), ARCADE_KELF_OVERRIDE_KEY_SIZE, bytes_read);
++		return false;
++	}
++
++	return true;
++}
++
++static bool LoadArcadeKelfOverrideKeys(u8* kbit, u8* kc)
++{
++	return ReadArcadeKelfOverrideKey(std::string(), "Arcade KELF override KBIT", kbit) &&
++		ReadArcadeKelfOverrideKey(std::string(), "Arcade KELF override KC", kc);
++}
++
++static MECHA_RESULT DecryptKelfHeader()
++{
++	KELFHeader* header = (KELFHeader*)cdvd.data_buffer;
++	if (cdvd.DataSize < sizeof(KELFHeader))
++	{
++		Console.Error("Invalid HeaderSize");
++		cdvd.mecha_errorcode = 0x81;
++		return MECHA_RESULT_FAILED;
++	}
++
++	uint32_t headerSize = sizeof(KELFHeader) + sizeof(ConsoleBan) * header->BanCount;
++	if (headerSize > cdvd.DataSize)
++	{
++		Console.Error("Invalid HeaderSize");
++		cdvd.mecha_errorcode = 0x81;
++		return MECHA_RESULT_FAILED;
++	}
++
++	if (header->Flags & 1)
++	{
++		if (headerSize >= cdvd.DataSize)
+ 		{
+-				//		case 0x01: // GetDiscType - from cdvdman (0:1)
+-				//			SetResultSize(1);
+-				//			cdvd.Result[0] = 0;
+-				//			break;
++			Console.Error("Invalid HeaderSize");
++			cdvd.mecha_errorcode = 0x81;
++			return MECHA_RESULT_FAILED;
++		}
+ 
+-			case 0x02: // CdReadSubQ  (0:11)
+-				SetSCMDResultSize(11);
+-				cdvd.SCMDResultBuff[0] = cdvdReadSubQ(cdvd.CurrentSector, (cdvdSubQ*)&cdvd.SCMDResultBuff[1]);
+-				break;
++		headerSize += cdvd.data_buffer[headerSize] + 1;
++		if (headerSize > cdvd.DataSize)
++		{
++			Console.Error("Invalid HeaderSize");
++			cdvd.mecha_errorcode = 0x81;
++			return MECHA_RESULT_FAILED;
++		}
++	}
+ 
+-			case 0x03: // Mecacon-command
+-				switch (cdvd.SCMDParamBuff[0])
+-				{
+-					case 0x00: // get mecha version (1:4)
+-						SetSCMDResultSize(4);
+-						std::memcpy(&cdvd.SCMDResultBuff[0], &s_mecha_version, sizeof(u32));
+-						break;
+-					case 0x30:
+-						SetSCMDResultSize(2);
+-						cdvd.SCMDResultBuff[0] = cdvd.Status;
+-						cdvd.SCMDResultBuff[1] = (cdvd.Status & 0x1) ? 8 : 0;
+-						//Console.Warning("Tray check param[1]=%02X", cdvd.Param[1]);
+-						break;
+-					case 0x44: // write console ID (9:1)
+-						SetSCMDResultSize(1);
+-						cdvdWriteConsoleID(&cdvd.SCMDParamBuff[1]);
+-						break;
++	uint8_t HeaderSignature[8];
++	if (headerSize > cdvd.DataSize - sizeof(HeaderSignature))
++	{
++		Console.Error("Invalid HeaderSize");
++		cdvd.mecha_errorcode = 0x81;
++		return MECHA_RESULT_FAILED;
++	}
+ 
+-					case 0x45: // read console ID (1:9)
+-						SetSCMDResultSize(9);
+-						cdvdReadConsoleID(&cdvd.SCMDResultBuff[1]);
+-						break;
++	memset(HeaderSignature, 0, sizeof(HeaderSignature));
++	for (unsigned int i = 0; i < (headerSize & 0xFFFFFFF8); i += 8)
++	{
++		xor_bit(&cdvd.data_buffer[i], HeaderSignature, HeaderSignature, 8);
++		desEncrypt(g_keyStore.SignatureMasterKey, HeaderSignature);
++	}
++	desDecrypt(g_keyStore.SignatureHashKey, HeaderSignature);
++	desEncrypt(g_keyStore.SignatureMasterKey, HeaderSignature);
+ 
+-					case 0xFD: // _sceCdReadRenewalDate (1:6) BCD
+-						SetSCMDResultSize(6);
+-						cdvd.SCMDResultBuff[0] = 0;
+-						cdvd.SCMDResultBuff[1] = 0x04; //year
+-						cdvd.SCMDResultBuff[2] = 0x12; //month
+-						cdvd.SCMDResultBuff[3] = 0x10; //day
+-						cdvd.SCMDResultBuff[4] = 0x01; //hour
+-						cdvd.SCMDResultBuff[5] = 0x30; //min
+-						break;
++	if (memcmp(HeaderSignature, &cdvd.data_buffer[headerSize], 8) != 0)
++	{
++		Console.Error("Invalid HeaderSignature");
++		cdvd.mecha_errorcode = 0x84;
++		return MECHA_RESULT_FAILED;
++	}
+ 
+-					case 0xEF: // read console temperature (1:3)
+-						// This returns a fixed value of 30.5 C
+-						SetSCMDResultSize(3);
+-						cdvd.SCMDResultBuff[0] = 0; // returns 0 on success
+-						cdvd.SCMDResultBuff[1] = 0x0F; // last 8 bits for integer
+-						cdvd.SCMDResultBuff[2] = 0x05; // leftmost bit for integer, other 7 bits for decimal place
+-						break;
++	if (header->HeaderSize != cdvd.DataSize)
++	{
++		Console.Error("Invalid HeaderSize");
++		cdvd.mecha_errorcode = 0x81;
++		return MECHA_RESULT_FAILED;
++	}
+ 
+-					default:
+-						SetSCMDResultSize(1);
+-						cdvd.SCMDResultBuff[0] = 0x81;
+-						Console.Warning("*Unknown Mecacon Command param Test2 subparams - param[0]=%02X", cdvd.SCMDParamBuff[0]);
+-						break;
+-				}
+-				break;
++	// SystemType, ApplicationType, Flags check is skipped
+ 
+-			case 0x05: // CdTrayReqState (0:1) - resets the tray open detection
+-				//Console.Warning("CdTrayReqState. cdvd.Status = %d", cdvd.Status);
+-				// This function sets the Sticky tray flag to the same value as Status for detecting change
+-				cdvd.StatusSticky = cdvd.Status & CDVD_STATUS_TRAY_OPEN;
++	if (cdvd.mode == 3 && !(header->Flags & 4) && !(header->Flags & 8))
++	{
++		cdvd.mecha_errorcode = 0x82;
++		return MECHA_RESULT_FAILED;
++	}
+ 
+-				SetSCMDResultSize(1);
+-				cdvd.SCMDResultBuff[0] = 0; // Could be a bit to say it's busy, but actual function is unknown, it expects 0 to continue.
+-				break;
++	uint8_t consoleID[8];
++	cdvdReadConsoleID(consoleID);
+ 
+-			case 0x06: // CdTrayCtrl  (1:1)
+-				SetSCMDResultSize(1);
+-				//Console.Warning( "CdTrayCtrl, param = %d", cdvd.SCMDParam[0]);
+-				if (cdvd.SCMDParamBuff[0] == 0)
+-					cdvd.SCMDResultBuff[0] = cdvdCtrlTrayOpen();
+-				else
+-					cdvd.SCMDResultBuff[0] = cdvdCtrlTrayClose();
+-				break;
++	uint8_t iLinkID[8];
++	cdvdReadILinkID(iLinkID);
+ 
+-			case 0x08: // CdReadRTC (0:8)
+-				SetSCMDResultSize(8);
+-				cdvd.SCMDResultBuff[0] = 0;
+-				cdvd.SCMDResultBuff[1] = itob(cdvd.RTC.second); //Seconds
+-				cdvd.SCMDResultBuff[2] = itob(cdvd.RTC.minute); //Minutes
+-				cdvd.SCMDResultBuff[3] = itob(cdvd.RTC.hour);   //Hours
+-				cdvd.SCMDResultBuff[4] = 0;                     //Nothing
+-				cdvd.SCMDResultBuff[5] = itob(cdvd.RTC.day);    //Day
+-				cdvd.SCMDResultBuff[6] = itob(cdvd.RTC.month);  //Month
++	ConsoleBan* bans = (ConsoleBan*)&cdvd.data_buffer[sizeof(KELFHeader)];
++	for (int i = 0; i < header->BanCount; ++i)
++	{
++		if (memcmp(bans[i].iLinkID, iLinkID, 8) == 0)
++		{
++			if (memcmp(bans[i].consoleID, consoleID, 8) == 0)
++			{
++				cdvd.mecha_errorcode = 0x85;
++				return MECHA_RESULT_FAILED;
++			}
++		}
++	}
++
++	uint32_t offset = headerSize + sizeof(HeaderSignature);
++	// Region check is skipped
++
++	// Nonce ban is skipped
++
++	uint8_t Kbit[16];
++	if (offset > cdvd.DataSize - 32)
++	{
++		Console.Error("Invalid KELF key offset");
++		cdvd.mecha_errorcode = 0x81;
++		return MECHA_RESULT_FAILED;
++	}
++
++	if (cdvd.mode == 1 || cdvd.mode == 3)
++	{
++		memcpy(Kbit, &cdvd.data_buffer[offset], 16);
++		offset += 16;
++		memcpy(cdvd.Kc, &cdvd.data_buffer[offset], 16);
++		offset += 16;
++
++		desDecrypt(cdvd.CardKey[cdvd.cardKeySlot], Kbit);
++		desDecrypt(cdvd.CardKey[cdvd.cardKeySlot], &Kbit[8]);
++		desDecrypt(cdvd.CardKey[cdvd.cardKeySlot], cdvd.Kc);
++		desDecrypt(cdvd.CardKey[cdvd.cardKeySlot], &cdvd.Kc[8]);
++
++	}
++	else
++	{
++		uint8_t Nonce[8];
++		xor_bit(cdvd.data_buffer, &cdvd.data_buffer[8], Nonce, 8);
++
++		uint8_t KEK[16];
++		xor_bit(g_keyStore.KbitIv, Nonce, KEK, 8);
++		doubleDesEncrypt(g_keyStore.KbitMasterKey, KEK);
++		xor_bit(g_keyStore.KcIv, Nonce, &KEK[8], 8);
++		doubleDesEncrypt(g_keyStore.KcMasterKey, &KEK[8]);
++
++		memcpy(Kbit, &cdvd.data_buffer[offset], 16);
++		offset += 16;
++		memcpy(cdvd.Kc, &cdvd.data_buffer[offset], 16);
++		offset += 16;
++
++		doubleDesDecrypt(KEK, Kbit);
++		doubleDesDecrypt(KEK, &Kbit[8]);
++		doubleDesDecrypt(KEK, cdvd.Kc);
++		doubleDesDecrypt(KEK, &cdvd.Kc[8]);
++	}
++
++	if (header->ApplicationType == ARCADE_KELF_OVERRIDE_APPLICATION_TYPE &&
++		SecurityKeyStoreMode::Retail == SecurityKeyStoreMode::Arcade &&
++		!LoadArcadeKelfOverrideKeys(Kbit, cdvd.Kc))
++	{
++		cdvd.mecha_errorcode = 0x81;
++		return MECHA_RESULT_FAILED;
++	}
++
++	if (offset > cdvd.DataSize - 8)
++	{
++		Console.Error("Invalid BitTable offset");
++		cdvd.mecha_errorcode = 0x81;
++		return MECHA_RESULT_FAILED;
++	}
++
++	cdvd.bitTablePtr = (BitTable*)&cdvd.data_buffer[offset];
++
++	uint8_t BitTableEvenCiphertext[8];
++	memcpy(BitTableEvenCiphertext, cdvd.bitTablePtr, 8);
++
++	doubleDesDecrypt(Kbit, cdvd.bitTablePtr);
++	xor_bit(g_keyStore.ContentTableIV, cdvd.bitTablePtr, cdvd.bitTablePtr, 8);
++	const uint32_t bit_table_length = static_cast<uint32_t>(sizeof(cdvd.bitTablePtr->HeaderSize) +
++		sizeof(cdvd.bitTablePtr->BlockCount) + sizeof(cdvd.bitTablePtr->gap) +
++		(sizeof(BitBlock) * static_cast<uint32_t>(cdvd.bitTablePtr->BlockCount)));
++	const uint32_t remaining_data = cdvd.DataSize - offset;
++	if (bit_table_length > remaining_data || remaining_data - bit_table_length < 16)
++	{
++		Console.Error("Invalid BitTable size");
++		cdvd.mecha_errorcode = 0x81;
++		return MECHA_RESULT_FAILED;
++	}
++
++	cdvd.lastBitTable = 0;
++
++	int signedBitBlocks = 0;
++	for (int i = 0; cdvd.bitTablePtr->BlockCount > i; ++i)
++	{
++		BitBlock* currentBitBlock = &cdvd.bitTablePtr->Blocks[i];
++
++		uint8_t BitTableOddCiphertext[8];
++		memcpy(BitTableOddCiphertext, currentBitBlock, 8);
++		doubleDesDecrypt(Kbit, currentBitBlock);
++		xor_bit(BitTableEvenCiphertext, currentBitBlock, currentBitBlock, 8);
++
++		memcpy(BitTableEvenCiphertext, currentBitBlock->Signature, 8);
++		doubleDesDecrypt(Kbit, currentBitBlock->Signature);
++		xor_bit(BitTableOddCiphertext, currentBitBlock->Signature, currentBitBlock->Signature, 8);
++
++		if (currentBitBlock->Flags & BIT_BLOCK_SIGNED || currentBitBlock->Flags & BIT_BLOCK_ENCRYPTED)
++		{
++			if (cdvd.lastBitTable >= 64)
++			{
++				Console.Error("Too much bit block!");
++				cdvd.mecha_errorcode = 0x81;
++				return MECHA_RESULT_FAILED;
++			}
++
++			cdvd.bitBlocks[cdvd.lastBitTable].Flags = currentBitBlock->Flags;
++			cdvd.bitBlocks[cdvd.lastBitTable].Size = currentBitBlock->Size;
++			memcpy(cdvd.bitBlocks[cdvd.lastBitTable].Signature, currentBitBlock->Signature, 8);
++
++			++cdvd.lastBitTable;
++			if (currentBitBlock->Flags & BIT_BLOCK_SIGNED)
++				++signedBitBlocks;
++		}
++	}
++
++	if (!signedBitBlocks)
++	{
++		Console.Error("No signed bit block!");
++		cdvd.mecha_errorcode = 0x81;
++		return MECHA_RESULT_FAILED;
++	}
++
++	uint8_t BitTableSignature[8];
++	memcpy(BitTableSignature, Kbit, 8);
++	if (memcmp(Kbit, &Kbit[8], 8) != 0)
++		xor_bit(&Kbit[8], BitTableSignature, BitTableSignature, 8);
++
++	xor_bit(cdvd.Kc, BitTableSignature, BitTableSignature, 8);
++	if (memcmp(cdvd.Kc, &cdvd.Kc[8], 8) != 0)
++		xor_bit(&cdvd.Kc[8], BitTableSignature, BitTableSignature, 8);
++
++	for (int i = 0; i < cdvd.bitTablePtr->BlockCount * 2 + 1; i++)
++		xor_bit(&((uint8_t*)cdvd.bitTablePtr)[i * 8], BitTableSignature, BitTableSignature, 8);
++
++	uint8_t SignatureMasterHashKey[16];
++	memcpy(SignatureMasterHashKey, g_keyStore.SignatureMasterKey, 8);
++	memcpy(&SignatureMasterHashKey[8], g_keyStore.SignatureHashKey, 8);
++
++	doubleDesEncrypt(SignatureMasterHashKey, BitTableSignature);
++
++	if (memcmp(&cdvd.data_buffer[offset + 8 + cdvd.bitTablePtr->BlockCount * 16], BitTableSignature, 8) != 0)
++	{
++		Console.Error("Invalid BitTableSignature!");
++		cdvd.mecha_errorcode = 0x84;
++		return MECHA_RESULT_FAILED;
++	}
++
++	cdvd.bit_length = 16 * cdvd.bitTablePtr->BlockCount + 8;
++
++	uint8_t RootSignature[8];
++	memcpy(RootSignature, HeaderSignature, 8);
++	desEncrypt(g_keyStore.RootSigMasterKey, RootSignature);
++	xor_bit(BitTableSignature, RootSignature, RootSignature, 8);
++	desEncrypt(g_keyStore.RootSigMasterKey, RootSignature);
++	for (int i = 0; i < cdvd.lastBitTable; ++i)
++	{
++		if (cdvd.bitBlocks[i].Flags & BIT_BLOCK_SIGNED)
++		{
++			xor_bit(cdvd.bitBlocks[i].Signature, RootSignature, RootSignature, 8);
++			desEncrypt(g_keyStore.RootSigMasterKey, RootSignature);
++		}
++	}
++
++	uint8_t RootSignatureSource[8];
++	memcpy(RootSignatureSource, RootSignature, 8);
++
++	if ((cdvd.mode == 1 || cdvd.mode == 3) && header->Flags & 2)
++		doubleDesDecrypt(cdvd.icvps2Key, RootSignature);
++	else
++		doubleDesDecrypt(g_keyStore.RootSigHashKey, RootSignature);
++
++	if (memcmp(&cdvd.data_buffer[offset + 8 + cdvd.bitTablePtr->BlockCount * 16 + 8], RootSignature, 8) != 0)
++	{
++		if ((cdvd.mode == 1 || cdvd.mode == 3) && header->Flags & 2)
++			cdvd.mecha_errorcode = 0x83;
++		else
++			cdvd.mecha_errorcode = 0x84;
++		return MECHA_RESULT_FAILED;
++	}
++
++	if (cdvd.mode == 2 && header->Flags & 2)
++	{
++		memcpy(cdvd.pub_icvps2, RootSignatureSource, 8);
++		doubleDesDecrypt(cdvd.icvps2Key, cdvd.pub_icvps2);
++	}
++
++	if (cdvd.mode == 2)
++	{
++		memcpy(cdvd.pub_Kbit, Kbit, 16);
++		memcpy(cdvd.pub_Kc, cdvd.Kc, 16);
++
++		desEncrypt(cdvd.CardKey[cdvd.cardKeySlot], cdvd.pub_Kbit);
++		desEncrypt(cdvd.CardKey[cdvd.cardKeySlot], &cdvd.pub_Kbit[8]);
++		desEncrypt(cdvd.CardKey[cdvd.cardKeySlot], cdvd.pub_Kc);
++		desEncrypt(cdvd.CardKey[cdvd.cardKeySlot], &cdvd.pub_Kc[8]);
++	}
++	else if (cdvd.mode == 3)
++	{
++		memcpy(cdvd.pub_Kbit, Kbit, 16);
++		memcpy(cdvd.pub_Kc, cdvd.Kc, 16);
++
++		desEncrypt(cdvd.CardKey[cdvd.mode3KeyIndex], cdvd.pub_Kbit);
++		desEncrypt(cdvd.CardKey[cdvd.mode3KeyIndex], &cdvd.pub_Kbit[8]);
++		desEncrypt(cdvd.CardKey[cdvd.mode3KeyIndex], cdvd.pub_Kc);
++		desEncrypt(cdvd.CardKey[cdvd.mode3KeyIndex], &cdvd.pub_Kc[8]);
++	}
++
++	memcpy(&cdvd.verifiedKelfHeader, cdvd.data_buffer, sizeof(KELFHeader));
++	cdvd.DoneBlocks = 0;
++	cdvd.currentBlockIdx = 0;
++	if (cdvd.mode == 2 || cdvd.mode == 3)
++	{
++		while (!(cdvd.bitBlocks[cdvd.currentBlockIdx].Flags & BIT_BLOCK_SIGNED))
++			++cdvd.currentBlockIdx;
++	}
++
++	return MECHA_RESULT_KELF_HEADER_VERIFED;
++}
++
++static MECHA_RESULT DecryptKelfContent()
++{
++	uint8_t* buffer_ptr = cdvd.data_buffer;
++	if (!cdvd.DoneBlocks)
++	{
++		memcpy(cdvd.ContentLastCiphertext, g_keyStore.ContentIV, 8);
++		memset(cdvd.SignatureLastCiphertext, 0, 8);
++	}
++
++	int v0 = 0;
++	if (cdvd.bitBlocks[cdvd.currentBlockIdx].Flags & BIT_BLOCK_ENCRYPTED)
++	{
++		while (v0 < cdvd.DataSize)
++		{
++			if (v0 < cdvd.data_buffer_offset)
++			{
++				int cryptoType = (cdvd.verifiedKelfHeader.Flags >> 8) & 0xF;
++				if (cryptoType == 1) // ECB
++				{
++					int keyCount = (cdvd.verifiedKelfHeader.Flags >> 4) & 0xF;
++					if (keyCount == 1) // Singe
++					{
++						desDecrypt(cdvd.Kc, buffer_ptr);
++					}
++					else if (keyCount == 2) // Double
++					{
++						doubleDesDecrypt(cdvd.Kc, buffer_ptr);
++					}
++				}
++				else if (cryptoType == 2) // CBC
++				{
++					uint8_t temp[8];
++					int keyCount = (cdvd.verifiedKelfHeader.Flags >> 4) & 0xF;
++					if (keyCount == 1) // Singe
++					{
++						memcpy(temp, buffer_ptr, 8);
++						desDecrypt(cdvd.Kc, temp);
++					}
++					else if (keyCount == 2) // Double
++					{
++						memcpy(temp, buffer_ptr, 8);
++						doubleDesDecrypt(cdvd.Kc, temp);
++					}
++
++					xor_bit(cdvd.ContentLastCiphertext, temp, temp, 8);
++
++					memcpy(cdvd.ContentLastCiphertext, buffer_ptr, 8);
++
++					memcpy(buffer_ptr, temp, 8);
++				}
++				else
++				{
++					cdvd.mecha_errorcode = 0x81;
++					return MECHA_RESULT_FAILED; // FIX
++				}
++				if (cdvd.bitBlocks[cdvd.currentBlockIdx].Flags & BIT_BLOCK_SIGNED)
++				{
++					xor_bit(buffer_ptr, cdvd.SignatureLastCiphertext, cdvd.SignatureLastCiphertext, 8);
++				}
++				v0 += 8;
++				buffer_ptr += 8;
++			}
++		}
++	}
++	else
++	{
++		while (v0 < cdvd.DataSize)
++		{
++			if (v0 < cdvd.data_buffer_offset)
++			{
++				xor_bit(buffer_ptr, cdvd.SignatureLastCiphertext, cdvd.SignatureLastCiphertext, 8);
++				desEncrypt(g_keyStore.SignatureMasterKey, cdvd.SignatureLastCiphertext);
++				v0 += 8;
++				buffer_ptr += 8;
++			}
++		}
++	}
++	cdvd.DoneBlocks += v0;
++
++	if (cdvd.bitBlocks[cdvd.currentBlockIdx].Size <= cdvd.DoneBlocks)
++	{
++		cdvd.DoneBlocks = 0;
++		if (cdvd.bitBlocks[cdvd.currentBlockIdx].Flags & BIT_BLOCK_ENCRYPTED)
++		{
++			uint8_t SignatureMasterHashKey[16];
++			memcpy(SignatureMasterHashKey, g_keyStore.SignatureMasterKey, 8);
++			memcpy(&SignatureMasterHashKey[8], g_keyStore.SignatureHashKey, 8);
++
++			doubleDesEncrypt(SignatureMasterHashKey, cdvd.SignatureLastCiphertext);
++		}
++		else
++		{
++			desDecrypt(g_keyStore.SignatureHashKey, cdvd.SignatureLastCiphertext);
++			desEncrypt(g_keyStore.SignatureMasterKey, cdvd.SignatureLastCiphertext);
++		}
++
++		if (cdvd.bitBlocks[cdvd.currentBlockIdx].Flags & BIT_BLOCK_SIGNED)
++		{
++			if (memcmp(cdvd.bitBlocks[cdvd.currentBlockIdx].Signature, cdvd.SignatureLastCiphertext, 8) != 0)
++			{
++				Console.Error("Signature error!");
++				cdvd.mecha_errorcode = 0x84;
++				return MECHA_RESULT_FAILED; // FIX
++			}
++		}
++
++		if (cdvd.mode == 2 || cdvd.mode == 3)
++		{
++			do
++				++cdvd.currentBlockIdx;
++			while (!(cdvd.bitBlocks[cdvd.currentBlockIdx].Flags & BIT_BLOCK_SIGNED) && cdvd.currentBlockIdx < cdvd.lastBitTable);
++		}
++		else
++		{
++			++cdvd.currentBlockIdx;
++		}
++	}
++
++	return MECHA_RESULT_KELF_CONTENT_DECRYPTED;
++}
++
++static void executeMechaHandler()
++{
++	switch (cdvd.mecha_state)
++	{
++		case MECHA_STATE_CARD_NONCE_SET:
++			cdvd.mecha_result = generateCardChallenge();
++		break;
++
++		case MECHA_STATE_CARD_RESPONSE3_RECEIVED:
++			memset(cdvd.CardKey[cdvd.cardKeySlot], 0xAA, 8);
++			cdvd.mecha_result = MECHA_RESULT_CARD_VERIFIED;
++			cdvd.mecha_result = verifyCardChallenge();
++		break;
++
++		case MECHA_STATE_KELF_HEADER_RECEIVED:
++			cdvd.mecha_result = DecryptKelfHeader();
++		break;
++
++		case MECHA_STATE_DATA_IN_LENGTH_SET:
++		case MECHA_STATE_KELF_CONTENT_RECEIVED:
++			cdvd.mecha_result = DecryptKelfContent();
++		break;
++		default:
++		break;
++	}
++}
++
++static __fi void fail_pol_cal()
++{
++	Console.Error("[MG] ERROR - Make sure the file is already decrypted!!!");
++	cdvd.SCMDResultBuff[0] = 0x80;
++}
++
++static bool cdvdWrite16MechaHle(u8 rt)
++{
++	switch (rt)
++	{
++		case 0x80: // secrman: __mechacon_auth_0x80
++			SetSCMDResultSize(1); //in:1
++			cdvd.mg_datatype = 0; //data
++			cdvd.SCMDResultBuff[0] = 0;
++			return true;
++
++		case 0x81: // secrman: __mechacon_auth_0x81
++			SetSCMDResultSize(1); //in:1
++			cdvd.mg_datatype = 0; //data
++			cdvd.SCMDResultBuff[0] = 0;
++			return true;
++
++		case 0x82: // secrman: __mechacon_auth_0x82
++			SetSCMDResultSize(1); //in:16
++			cdvd.SCMDResultBuff[0] = 0;
++			return true;
++
++		case 0x83: // secrman: __mechacon_auth_0x83
++			SetSCMDResultSize(1); //in:8
++			cdvd.SCMDResultBuff[0] = 0;
++			return true;
++
++		case 0x84: // secrman: __mechacon_auth_0x84
++			SetSCMDResultSize(1 + 8 + 4); //in:0
++			cdvd.SCMDResultBuff[0] = 0;
++			cdvd.SCMDResultBuff[1] = 0x21;
++			cdvd.SCMDResultBuff[2] = 0xdc;
++			cdvd.SCMDResultBuff[3] = 0x31;
++			cdvd.SCMDResultBuff[4] = 0x96;
++			cdvd.SCMDResultBuff[5] = 0xce;
++			cdvd.SCMDResultBuff[6] = 0x72;
++			cdvd.SCMDResultBuff[7] = 0xe0;
++			cdvd.SCMDResultBuff[8] = 0xc8;
++			cdvd.SCMDResultBuff[9] = 0x69;
++			cdvd.SCMDResultBuff[10] = 0xda;
++			cdvd.SCMDResultBuff[11] = 0x34;
++			cdvd.SCMDResultBuff[12] = 0x9b;
++			return true;
++
++		case 0x85: // secrman: __mechacon_auth_0x85
++			SetSCMDResultSize(1 + 4 + 8); //in:0
++			cdvd.SCMDResultBuff[0] = 0;
++			cdvd.SCMDResultBuff[1] = 0xeb;
++			cdvd.SCMDResultBuff[2] = 0x01;
++			cdvd.SCMDResultBuff[3] = 0xc7;
++			cdvd.SCMDResultBuff[4] = 0xa9;
++			cdvd.SCMDResultBuff[5] = 0x3f;
++			cdvd.SCMDResultBuff[6] = 0x9c;
++			cdvd.SCMDResultBuff[7] = 0x5b;
++			cdvd.SCMDResultBuff[8] = 0x19;
++			cdvd.SCMDResultBuff[9] = 0x31;
++			cdvd.SCMDResultBuff[10] = 0xa0;
++			cdvd.SCMDResultBuff[11] = 0xb3;
++			cdvd.SCMDResultBuff[12] = 0xa3;
++			return true;
++
++		case 0x86: // secrman: __mechacon_auth_0x86
++		case 0x87: // secrman: __mechacon_auth_0x87
++			SetSCMDResultSize(1);
++			cdvd.SCMDResultBuff[0] = 0;
++			return true;
++
++		case 0x8D: // sceMgWriteData
++			SetSCMDResultSize(1); //in:length<=16
++			if (cdvd.mg_size + cdvd.SCMDParamCnt > cdvd.mg_maxsize)
++			{
++				cdvd.SCMDResultBuff[0] = 0x80;
++			}
++			else
++			{
++				memcpy(&cdvd.mg_buffer[cdvd.mg_size], cdvd.SCMDParamBuff, cdvd.SCMDParamCnt);
++				cdvd.mg_size += cdvd.SCMDParamCnt;
++				cdvd.SCMDResultBuff[0] = 0;
++			}
++			return true;
++
++		case 0x8E: // sceMgReadData
++			SetSCMDResultSize(static_cast<u8>(std::min(16, cdvd.mg_size)));
++			memcpy(&cdvd.SCMDResultBuff[0], &cdvd.mg_buffer[0], cdvd.SCMDResultCnt);
++			cdvd.mg_size -= cdvd.SCMDResultCnt;
++			memmove(&cdvd.mg_buffer[0], &cdvd.mg_buffer[cdvd.SCMDResultCnt], cdvd.mg_size);
++			return true;
++
++		case 0x88: // secrman: __mechacon_auth_0x88
++		case 0x8F: // secrman: __mechacon_auth_0x8F
++			SetSCMDResultSize(1); //in:0
++			if (cdvd.mg_datatype == 1) // header data
++			{
++				if ((cdvd.mg_maxsize != cdvd.mg_size) || (cdvd.mg_size < 0x20) || (cdvd.mg_size != GetBufferU16(&cdvd.mg_buffer[0], 0x14)))
++				{
++					fail_pol_cal();
++					return true;
++				}
++
++				const int bit_ofs = mg_BIToffset(&cdvd.mg_buffer[0]);
++				if (bit_ofs < 0x20 || static_cast<size_t>(bit_ofs) > sizeof(cdvd.mg_buffer) - 8)
++				{
++					fail_pol_cal();
++					return true;
++				}
++
++				memcpy(&cdvd.mg_kbit[0], &cdvd.mg_buffer[bit_ofs - 0x20], 0x10);
++				memcpy(&cdvd.mg_kcon[0], &cdvd.mg_buffer[bit_ofs - 0x10], 0x10);
++
++				if ((cdvd.mg_buffer[bit_ofs + 5] || cdvd.mg_buffer[bit_ofs + 6] || cdvd.mg_buffer[bit_ofs + 7]) ||
++					(GetBufferU16(&cdvd.mg_buffer[0], bit_ofs + 4) * 16 + bit_ofs + 8 + 16 != GetBufferU16(&cdvd.mg_buffer[0], 0x14)))
++				{
++					fail_pol_cal();
++					return true;
++				}
++			}
++			cdvd.SCMDResultBuff[0] = 0;
++			return true;
++
++		case 0x8C:
++			SetSCMDResultSize(1); //in:0
++			cdvd.SCMDResultBuff[0] = 0;
++			return true;
++
++		case 0x90: // sceMgWriteHeaderStart
++			SetSCMDResultSize(1); //in:5
++			cdvd.mg_size = 0;
++			cdvd.mg_datatype = 1; //header data
++			cdvd.mg_maxsize = cdvd.SCMDParamBuff[1] | (static_cast<int>(cdvd.SCMDParamBuff[2]) << 8);
++			cdvd.SCMDResultBuff[0] = 0;
++			return true;
++
++		case 0x91: // sceMgReadBITLength
++		{
++			SetSCMDResultSize(3); //in:0
++			const int bit_ofs = mg_BIToffset(&cdvd.mg_buffer[0]);
++			if (bit_ofs < 0 || static_cast<size_t>(bit_ofs) > sizeof(cdvd.mg_buffer) - 5)
++			{
++				fail_pol_cal();
++				return true;
++			}
++
++			const unsigned int blocks = static_cast<unsigned int>(cdvd.mg_buffer[bit_ofs + 4]);
++			const size_t copy_len = 8 + 16 * static_cast<size_t>(blocks);
++			if (copy_len > sizeof(cdvd.mg_buffer) - static_cast<size_t>(bit_ofs))
++			{
++				fail_pol_cal();
++				return true;
++			}
++
++			memmove(&cdvd.mg_buffer[0], &cdvd.mg_buffer[bit_ofs], copy_len);
++			cdvd.mg_maxsize = 0;
++			cdvd.mg_size = 8 + 16 * cdvd.mg_buffer[4];
++			cdvd.SCMDResultBuff[0] = (cdvd.mg_datatype == 1) ? 0 : 0x80;
++			cdvd.SCMDResultBuff[1] = (cdvd.mg_size >> 0) & 0xFF;
++			cdvd.SCMDResultBuff[2] = (cdvd.mg_size >> 8) & 0xFF;
++			return true;
++		}
++
++		case 0x92: // sceMgWriteDatainLength
++			SetSCMDResultSize(1); //in:2
++			cdvd.mg_size = 0;
++			cdvd.mg_datatype = 0; //data (encrypted)
++			cdvd.mg_maxsize = cdvd.SCMDParamBuff[0] | (static_cast<int>(cdvd.SCMDParamBuff[1]) << 8);
++			cdvd.SCMDResultBuff[0] = 0;
++			return true;
++
++		case 0x93: // sceMgWriteDataoutLength
++			SetSCMDResultSize(1); //in:2
++			if (((cdvd.SCMDParamBuff[0] | (static_cast<int>(cdvd.SCMDParamBuff[1]) << 8)) == cdvd.mg_size) && (cdvd.mg_datatype == 0))
++			{
++				cdvd.mg_maxsize = 0;
++				cdvd.SCMDResultBuff[0] = 0;
++			}
++			else
++			{
++				cdvd.SCMDResultBuff[0] = 0x80;
++			}
++			return true;
++
++		case 0x94: // sceMgReadKbit
++		case 0x95: // sceMgReadKbit2
++		case 0x96: // sceMgReadKcon
++		case 0x97: // sceMgReadKcon2
++		{
++			SetSCMDResultSize(1 + 8); //in:0
++			cdvd.SCMDResultBuff[0] = 0;
++			const u8* key = (rt < 0x96) ? cdvd.mg_kbit : cdvd.mg_kcon;
++			memcpy(&cdvd.SCMDResultBuff[1], key + ((rt & 1) ? 8 : 0), 8);
++			return true;
++		}
++	}
++
++	return false;
++}
++	
++
++static void cdvdWrite16(u8 rt) // SCOMMAND
++{
++	{
++		//	cdvdTN	diskInfo;
++		//	cdvdTD	trackInfo;
++		//	int i, lbn, type, min, sec, frm, address;
++		int address;
++		u8 tmp;
++
++		CDVD_LOG("cdvdWrite16: SCMD %s (%x) (ParamP = %x)", sCmdName[rt], rt, cdvd.SCMDParamPos);
++
++		cdvd.sCommand = rt;
++		std::memset(&cdvd.SCMDResultBuff[0], 0, sizeof(cdvd.SCMDResultBuff));
++		std::memcpy(temp_mechaver, &s_mecha_version, 4);
++
++		if (rt >= 0x80 && rt <= 0x97 && cdvd.mecha_hle && cdvdWrite16MechaHle(rt))
++		{
++			cdvd.SCMDParamPos = 0;
++			cdvd.SCMDParamCnt = 0;
++			return;
++		}
++		
++		switch (rt)
++		{
++				//		case 0x01: // GetDiscType - from cdvdman (0:1)
++				//			SetResultSize(1);
++				//			cdvd.Result[0] = 0;
++				//			break;
++
++			case 0x02: // CdReadSubQ  (0:11)
++				SetSCMDResultSize(11);
++				cdvd.SCMDResultBuff[0] = cdvdReadSubQ(cdvd.CurrentSector, (cdvdSubQ*)&cdvd.SCMDResultBuff[1]);
++				break;
++
++			case 0x03: // Mecacon-command
++				switch (cdvd.SCMDParamBuff[0])
++				{
++					case 0x00: // get mecha version (1:4)
++						SetSCMDResultSize(4);
++						std::memcpy(&cdvd.SCMDResultBuff[0], &s_mecha_version, sizeof(u32));
++						break;
++					case 0x01: // get DSP version (1:3), supported by mecha 3.9
++						SetSCMDResultSize(3);
++						if ((temp_mechaver[1] == 3) && (temp_mechaver[2] == 9))
++						{
++							cdvd.SCMDResultBuff[1] = 2;
++							cdvd.SCMDResultBuff[2] = 1;
++						}
++						else
++						{
++							int index = ((BiosVersion >> 8) - 1) * 10 + ((BiosVersion & 0xff) / 10);
++							if ((index > 13) || (index < 0))
++								index = 13;
++							if (index == 0) // 0100, 0101
++								cdvd.SCMDResultBuff[1] = 0;
++							else if ((index > 0) && (index < 5)) // 0110, 0120
++								cdvd.SCMDResultBuff[1] = 1;
++							else if (index == 5) // 0150
++								cdvd.SCMDResultBuff[1] = 2;
++							else if (index > 7) // 0170 and up
++								cdvd.SCMDResultBuff[1] = 3;
++							else if ((temp_mechaver[1] == 3) && (temp_mechaver[2] >= 6)) // 0160 with mechacon >= 3.6
++								cdvd.SCMDResultBuff[1] = 3;
++							else
++								cdvd.SCMDResultBuff[1] = 2; // 0160 with mechacon < 3.6
++							cdvd.SCMDResultBuff[2] = 0; // ??
++						}
++						cdvd.SCMDResultBuff[0] = 0; // returns 0 on success
++						break;
++					case 0x30:
++						SetSCMDResultSize(2);
++						cdvd.SCMDResultBuff[0] = cdvd.Status;
++						cdvd.SCMDResultBuff[1] = (cdvd.Status & 0x1) ? 8 : 0;
++						//Console.Warning("Tray check param[1]=%02X", cdvd.Param[1]);
++						break;
++					case 0x44: // write console ID (9:1)
++						SetSCMDResultSize(1);
++						cdvdWriteConsoleID(&cdvd.SCMDParamBuff[1]);
++						cdvd.SCMDResultBuff[0] = 0; // returns 0 on success
++						break;
++
++					case 0x45: // read console ID (1:9)
++						if ((temp_mechaver[1] == 3) && (temp_mechaver[2] == 9))
++						{
++							SetSCMDResultSize(1);
++							cdvd.SCMDResultBuff[0] = 0x80;
++						}
++						else
++						{
++							SetSCMDResultSize(9);
++							cdvdReadConsoleID(&cdvd.SCMDResultBuff[1]);
++							cdvd.SCMDResultBuff[0] = 0; // returns 0 on success
++						}
++						break;
++
++					case 0xFD: // _sceCdReadRenewalDate (1:6) BCD
++						switch (temp_mechaver[1])
++						{
++							case 0x01:
++							case 0x02:
++							case 0x03:
++								// Mechacon version prior to v5 doesnt support SCMD 03:FD command
++								SetSCMDResultSize(1);
++								cdvd.SCMDResultBuff[0] = 0x80;
++								break;
++
++							case 0x05:
++								if (temp_mechaver[2] < 0x10)
++								{
++									SetSCMDResultSize(6);
++									memcpy(cdvd.SCMDResultBuff, &MRenewalDate[temp_mechaver[2] >> 1], 6);
++									// 5.6 Mexico differs from other regions 5.6
++									if (((temp_mechaver[2] & 0xfe) == 6) && (temp_mechaver[0] == 7))
++										memcpy(cdvd.SCMDResultBuff, &MRenewalDate[15], 6);
++								}
++								else
++								{
++									SetSCMDResultSize(1);
++									cdvd.SCMDResultBuff[0] = 0x80;
++								}
++								break;
++
++							case 0x06:
++								if (temp_mechaver[2] < 0x0E)
++								{
++									SetSCMDResultSize(6);
++									memcpy(cdvd.SCMDResultBuff, &MRenewalDate[(temp_mechaver[2] >> 1) + 8], 6);
++								}
++								else
++								{
++									SetSCMDResultSize(1);
++									cdvd.SCMDResultBuff[0] = 0x80;
++								}
++								break;
++
++							default:
++								SetSCMDResultSize(1);
++								cdvd.SCMDResultBuff[0] = 0x80;
++								break;
++						}
++						break;
++
++					case 0xEF: // read console temperature (1:3)
++						// This returns a fixed value of 30.5 C
++						if ((temp_mechaver[1] < 5) || ((temp_mechaver[1] == 5) && (temp_mechaver[2] < 4)))
++						{
++							SetSCMDResultSize(1);
++							cdvd.SCMDResultBuff[0] = 0x80;
++						}
++						else
++						{
++							// This returns a fixed value of 30.5 C
++							SetSCMDResultSize(3);
++							cdvd.SCMDResultBuff[0] = 0; // returns 0 on success
++							cdvd.SCMDResultBuff[1] = 0x0F; // last 8 bits for integer
++							cdvd.SCMDResultBuff[2] = 0x05; // leftmost bit for integer, other 7 bits for decimal place
++						}
++						break;
++
++					default:
++						SetSCMDResultSize(1);
++						cdvd.SCMDResultBuff[0] = 0x80;
++						Console.Warning("*Unknown Mecacon Command param Test2 subparams - param[0]=%02X", cdvd.SCMDParamBuff[0]);
++						break;
++				}
++				break;
++
++			case 0x05: // CdTrayReqState (0:1) - resets the tray open detection
++				//Console.Warning("CdTrayReqState. cdvd.Status = %d", cdvd.Status);
++				// This function sets the Sticky tray flag to the same value as Status for detecting change
++				cdvd.StatusSticky = cdvd.Status & CDVD_STATUS_TRAY_OPEN;
++
++				SetSCMDResultSize(1);
++				cdvd.SCMDResultBuff[0] = 0; // Could be a bit to say it's busy, but actual function is unknown, it expects 0 to continue.
++				break;
++
++			case 0x06: // CdTrayCtrl  (1:1)
++				SetSCMDResultSize(1);
++				//Console.Warning( "CdTrayCtrl, param = %d", cdvd.SCMDParam[0]);
++				if (cdvd.SCMDParamBuff[0] == 0)
++					cdvd.SCMDResultBuff[0] = cdvdCtrlTrayOpen();
++				else
++					cdvd.SCMDResultBuff[0] = cdvdCtrlTrayClose();
++				break;
++
++			case 0x08: // CdReadRTC (0:8)
++				SetSCMDResultSize(8);
++				cdvd.SCMDResultBuff[0] = 0;
++				cdvd.SCMDResultBuff[1] = itob(cdvd.RTC.second); //Seconds
++				cdvd.SCMDResultBuff[2] = itob(cdvd.RTC.minute); //Minutes
++				cdvd.SCMDResultBuff[3] = itob(cdvd.RTC.hour);   //Hours
++				cdvd.SCMDResultBuff[4] = 0;                     //Nothing
++				cdvd.SCMDResultBuff[5] = itob(cdvd.RTC.day);    //Day
++				cdvd.SCMDResultBuff[6] = itob(cdvd.RTC.month);  //Month
+ 				cdvd.SCMDResultBuff[7] = itob(cdvd.RTC.year);   //Year
+ 				/*Console.WriteLn("RTC Read Sec %x Min %x Hr %x Day %x Month %x Year %x", cdvd.Result[1], cdvd.Result[2],
+ 				  cdvd.Result[3], cdvd.Result[5], cdvd.Result[6], cdvd.Result[7]);
+@@ -2661,22 +3885,30 @@ static void cdvdWrite16(u8 rt) // SCOMMAND
+ 				//memcpy((u8*)&cdvd.RTC, cdvd.Param, 7);
+ 				break;
+ 
+-			case 0x0A: // sceCdReadNVM (2:3)
+-				address = (cdvd.SCMDParamBuff[0] << 8) | cdvd.SCMDParamBuff[1];
+-
+-				if (address < 512)
++			case 0x0A: // sceCdReadNVM (2:3), blocked on mecha 3.9
++				if ((temp_mechaver[1] == 3) && (temp_mechaver[2] == 9))
+ 				{
+-					SetSCMDResultSize(3);
+-					cdvdReadNVM(&cdvd.SCMDResultBuff[1], address * 2, 2);
+-					// swap bytes around
+-					tmp = cdvd.SCMDResultBuff[1];
+-					cdvd.SCMDResultBuff[1] = cdvd.SCMDResultBuff[2];
+-					cdvd.SCMDResultBuff[2] = tmp;
++					SetSCMDResultSize(1);
++					cdvd.SCMDResultBuff[0] = 0x80;
+ 				}
+ 				else
+ 				{
+-					SetSCMDResultSize(1);
+-					cdvd.SCMDResultBuff[0] = 0xff;
++					address = (cdvd.SCMDParamBuff[0] << 8) | cdvd.SCMDParamBuff[1];
++
++					if (address < 512)
++					{
++						SetSCMDResultSize(3);
++						cdvdReadNVM(&cdvd.SCMDResultBuff[1], address * 2, 2);
++						// swap bytes around
++						tmp = cdvd.SCMDResultBuff[1];
++						cdvd.SCMDResultBuff[1] = cdvd.SCMDResultBuff[2];
++						cdvd.SCMDResultBuff[2] = tmp;
++					}
++					else
++					{
++						SetSCMDResultSize(1);
++						cdvd.SCMDResultBuff[0] = 0xff;
++					}
+ 				}
+ 				break;
+ 
+@@ -2702,12 +3934,12 @@ static void cdvdWrite16(u8 rt) // SCOMMAND
+ 				//			break;
+ 
+ 
+-			case 0x0F: // sceCdPowerOff (0:1)- Call74 from Xcdvdman
++			case 0x0F: // sceCdPowerOff (0:1)- Call74 from Xcdvdman, supported by mecha 3.9
+ 				Console.WriteLn(Color_StrongBlack, "sceCdPowerOff called. Shutting down VM.");
+ 				Host::RequestVMShutdown(false, false, false);
+ 				break;
+ 
+-			case 0x12: // sceCdReadILinkId (0:9)
++			case 0x12: // sceCdReadILinkId (0:9), supported by mecha 3.9
+ 				SetSCMDResultSize(9);
+ 				cdvdReadILinkID(&cdvd.SCMDResultBuff[1]);
+ 				// A System 256 checks its region against the iLinkID; the .acgame's 256Region picks one.
+@@ -2726,7 +3958,6 @@ static void cdvdWrite16(u8 rt) // SCOMMAND
+ 				}
+ 				if ((!cdvd.SCMDResultBuff[3]) && (!cdvd.SCMDResultBuff[4])) // nvm file is missing correct iLinkId, return hardcoded one
+ 				{
+-					cdvd.SCMDResultBuff[0] = 0x00;
+ 					cdvd.SCMDResultBuff[1] = 0x00;
+ 					cdvd.SCMDResultBuff[2] = 0xAC;
+ 					cdvd.SCMDResultBuff[3] = 0xFF;
+@@ -2736,12 +3967,14 @@ static void cdvdWrite16(u8 rt) // SCOMMAND
+ 					cdvd.SCMDResultBuff[7] = 0xB9;
+ 					cdvd.SCMDResultBuff[8] = 0x86;
+ 				}
++				cdvd.SCMDResultBuff[0] = 0x00;
+ 				break;
+ 
+ 			case 0x13: // sceCdWriteILinkID (8:1)
+ 				SetSCMDResultSize(1);
+ 				// An arcade board's IOP passes the ID from the first parameter byte.
+ 				cdvdWriteILinkID(&cdvd.SCMDParamBuff[Arcade::IsActive() ? 0 : 1]);
++				cdvd.SCMDResultBuff[0] = 0; // returns 0 on success
+ 				break;
+ 
+ 			case 0x14: // CdCtrlAudioDigitalOut (1:1)
+@@ -2761,14 +3994,16 @@ static void cdvdWrite16(u8 rt) // SCOMMAND
+ 				cdvd.SCMDResultBuff[0] = 0;
+ 				break;
+ 
+-			case 0x17: // CdReadModelNumber (1:9) - from xcdvdman
++			case 0x17: // CdReadModelNumber (1:9) - from xcdvdman, supported by mecha 3.9
+ 				SetSCMDResultSize(9);
+ 				cdvdReadModelNumber(&cdvd.SCMDResultBuff[1], cdvd.SCMDParamBuff[0]);
++				cdvd.SCMDResultBuff[0] = 0;
+ 				break;
+ 
+ 			case 0x18: // CdWriteModelNumber (9:1) - from xcdvdman
+ 				SetSCMDResultSize(1);
+ 				cdvdWriteModelNumber(&cdvd.SCMDParamBuff[1], cdvd.SCMDParamBuff[0]);
++				cdvd.SCMDResultBuff[0] = 0;
+ 				break;
+ 
+ 				//		case 0x19: // sceCdForbidRead (0:1) - from xcdvdman
+@@ -2776,7 +4011,7 @@ static void cdvdWrite16(u8 rt) // SCOMMAND
+ 
+ 			case 0x1A: // sceCdBootCertify (4:1)//(4:16 in psx?)
+ 				SetSCMDResultSize(1); //on input there are 4 bytes: 1;?10;J;C for 18000; 1;60;E;C for 39002 from ROMVER
+-				cdvd.SCMDResultBuff[0] = 1; //i guess that means okay
++				cdvd.SCMDResultBuff[0] = 1; // 0 complete ; 1 busy ; 0x80 error
+ 				break;
+ 
+ 			case 0x1B: // sceCdCancelPOffRdy (0:1) - Call73 from Xcdvdman (1:1)
+@@ -2792,13 +4027,22 @@ static void cdvdWrite16(u8 rt) // SCOMMAND
+ 				//		case 0x1D: // cdvdman_call116 (0:5) - In V10 Bios
+ 				//			break;
+ 
+-			case 0x1E: // sceRemote2Read (0:5) - // 00 14 AA BB CC -> remote key code
+-				SetSCMDResultSize(5);
+-				cdvd.SCMDResultBuff[0] = 0x00;
+-				cdvd.SCMDResultBuff[1] = 0x14;
+-				cdvd.SCMDResultBuff[2] = 0x00;
+-				cdvd.SCMDResultBuff[3] = 0x00;
+-				cdvd.SCMDResultBuff[4] = 0x00;
++			case 0x1E: // sceRemote2Read (0:5) - // 00 14 AA BB CC -> remote key code, supported by mecha 3.9
++				// mechacon prior to v3.9 doesnt support sircs control
++				if ((temp_mechaver[1] > 4) || ((temp_mechaver[1] == 3) && (temp_mechaver[2] == 9)))
++				{
++					SetSCMDResultSize(5);
++					cdvd.SCMDResultBuff[0] = 0x00;
++					cdvd.SCMDResultBuff[1] = 0x14;
++					cdvd.SCMDResultBuff[2] = 0x00;
++					cdvd.SCMDResultBuff[3] = 0x00;
++					cdvd.SCMDResultBuff[4] = 0x00;
++				}
++				else
++				{
++					SetSCMDResultSize(1);
++					cdvd.SCMDResultBuff[0] = 0x80;
++				}
+ 				break;
+ 
+ 				//		case 0x1F: // sceRemote2_7 (2:1) - cdvdman_call117
+@@ -2806,9 +4050,19 @@ static void cdvdWrite16(u8 rt) // SCOMMAND
+ 
+ 			case 0x20: // sceRemote2_6 (0:3)	// 00 01 00
+ 				SetSCMDResultSize(3);
+-				cdvd.SCMDResultBuff[0] = 0x00;
+-				cdvd.SCMDResultBuff[1] = 0x01;
+-				cdvd.SCMDResultBuff[2] = 0x00;
++				// mechacon prior to v5 doesnt support sircs control
++				if (temp_mechaver[1] < 5)
++				{
++					SetSCMDResultSize(1);
++					cdvd.SCMDResultBuff[0] = 0x80;
++				}
++				else
++				{
++					SetSCMDResultSize(3);
++					cdvd.SCMDResultBuff[0] = 0x00;
++					cdvd.SCMDResultBuff[1] = 0x01;
++					cdvd.SCMDResultBuff[2] = 0x00;
++				}
+ 				break;
+ 
+ 				//		case 0x21: // sceCdWriteWakeUpTime (8:1)
+@@ -2829,9 +4083,18 @@ static void cdvdWrite16(u8 rt) // SCOMMAND
+ 				break;
+ 
+ 			case 0x24: // sceCdRCBypassCtrl (1:1) - In V10 Bios
+-				// FIXME: because PRId<0x23, the bit 0 of sio2 don't get updated 0xBF808284
+-				SetSCMDResultSize(1);
+-				cdvd.SCMDResultBuff[0] = 0;
++				// mechacon prior to v5 doesnt support sircs control
++				if (temp_mechaver[1] < 5)
++				{
++					SetSCMDResultSize(1);
++					cdvd.SCMDResultBuff[0] = 0x80;
++				}
++				else
++				{
++					// FIXME: because PRId<0x23, the bit 0 of sio2 don't get updated 0xBF808284
++					SetSCMDResultSize(1);
++					cdvd.SCMDResultBuff[0] = 0;
++				}
+ 				break;
+ 
+ 				//		case 0x25: // cdvdman_call120 (1:1) - In V10 Bios
+@@ -2900,42 +4163,74 @@ static void cdvdWrite16(u8 rt) // SCOMMAND
+ 				//			break;
+ 
+ 			case 0x36: //cdvdman_call189 [__sceCdReadRegionParams - made up name] (0:15) i think it is 16, not 15
+-				SetSCMDResultSize(15);
+-
+-				std::memcpy(&cdvd.SCMDResultBuff[1], &s_mecha_version, sizeof(u32));
+-				cdvdReadRegionParams(&cdvd.SCMDResultBuff[3]); //size==8
+-				DevCon.WriteLn("REGION PARAMS = %s %s", mg_zones[cdvd.SCMDResultBuff[1] & 7], &cdvd.SCMDResultBuff[3]);
+-				cdvd.SCMDResultBuff[1] = 1 << cdvd.SCMDResultBuff[1]; //encryption zone; see offset 0x1C in encrypted headers
+-				//////////////////////////////////////////
+-				cdvd.SCMDResultBuff[2] = 0; //??
+-				//			cdvd.Result[3] == ROMVER[4] == *0xBFC7FF04
+-				//			cdvd.Result[4] == OSDVER[4] == CAP			Jjpn, Aeng, Eeng, Heng, Reng, Csch, Kkor?
+-				//			cdvd.Result[5] == OSDVER[5] == small
+-				//			cdvd.Result[6] == OSDVER[6] == small
+-				//			cdvd.Result[7] == OSDVER[7] == small
+-				//			cdvd.Result[8] == VERSTR[0x22] == *0xBFC7FF52
+-				//			cdvd.Result[9] == DVDID						J U O E A R C M
+-				//			cdvd.Result[10]== 0;					//??
+-				cdvd.SCMDResultBuff[11] = 0; //??
+-				cdvd.SCMDResultBuff[12] = 0; //??
+-				//////////////////////////////////////////
+-				cdvd.SCMDResultBuff[13] = 0; //0xFF - 77001
+-				cdvd.SCMDResultBuff[14] = 0; //??
++				// Mechacon version prior to v6.0 doesnt support SCMD 36 command
++				// except of 5.6 Mexico that has SCMD 36 command partially implemented
++				if (temp_mechaver[1] < 6)
++				{
++					if (!((temp_mechaver[0] == 7) && (temp_mechaver[1] == 5) && ((temp_mechaver[2] & 0xfe) == 6)))
++					{
++						SetSCMDResultSize(1);
++						cdvd.SCMDResultBuff[0] = 0x80;
++					}
++					else
++					{
++						SetSCMDResultSize(3);
++						cdvd.SCMDResultBuff[0] = 0;
++						cdvd.SCMDResultBuff[1] = 1 << temp_mechaver[0]; //encryption zone; see offset 0x1C in encrypted headers
++						//////////////////////////////////////////
++						cdvd.SCMDResultBuff[2] = 0; //??
++						DevCon.WriteLn("REGION PARAMS = %s", mg_zones[temp_mechaver[0] & 7]);
++					}
++				}
++				else
++				{
++					SetSCMDResultSize(15);
++
++					cdvd.SCMDResultBuff[0] = 0;
++					cdvd.SCMDResultBuff[1] = 1 << temp_mechaver[0]; //encryption zone; see offset 0x1C in encrypted headers
++					//////////////////////////////////////////
++					cdvd.SCMDResultBuff[2] = 0; //??
++					cdvdReadRegionParams(&cdvd.SCMDResultBuff[3]); //size==12
++					DevCon.WriteLn("REGION PARAMS = %s %s", mg_zones[temp_mechaver[0] & 7], &cdvd.SCMDResultBuff[3]);
++					//			cdvd.SCMDResult[3] == ROMVER[4] == *0xBFC7FF04		J A E H C
++					//			cdvd.SCMDResult[4] == OSDVER[4] == CAP				Jjpn, Aeng, Eeng, Heng, Reng, Csch, Kkor, Htch, Aspa
++					//			cdvd.SCMDResult[5] == OSDVER[5] == small
++					//			cdvd.SCMDResult[6] == OSDVER[6] == small
++					//			cdvd.SCMDResult[7] == OSDVER[7] == small
++					//			cdvd.SCMDResult[8] == VERSTR[0x22] == *0xBFC7FF52	J A E
++					//			cdvd.SCMDResult[9] == DVDID							J U O E A R C M
++					//			cdvd.SCMDResult[10]== 0; //??
++					//			cdvd.SCMDResult[11] = 0; //??
++					//			cdvd.SCMDResult[12] = 0; //??
++					//////////////////////////////////////////
++					cdvd.SCMDResultBuff[13] = 0xFF; //0xFF - 77001, 70003
++					//			cdvd.SCMDResult[14] = 0; //??
++				}
+ 				break;
+ 
+ 			case 0x37: //called from EECONF [sceCdReadMAC - made up name] (0:9)
+ 				SetSCMDResultSize(9);
+ 				cdvdReadMAC(&cdvd.SCMDResultBuff[1]);
++				cdvd.SCMDResultBuff[0] = 0;
+ 				break;
+ 
+ 			case 0x38: //used to fix the MAC back after accidentally trashed it :D [sceCdWriteMAC - made up name] (8:1)
+ 				SetSCMDResultSize(1);
+ 				cdvdWriteMAC(&cdvd.SCMDParamBuff[0]);
++				cdvd.SCMDResultBuff[0] = 0;
+ 				break;
+ 
+ 			case 0x3E: //[__sceCdWriteRegionParams - made up name] (15:1) [Florin: hum, i was expecting 14:1]
+ 				SetSCMDResultSize(1);
+ 				cdvdWriteRegionParams(&cdvd.SCMDParamBuff[2]);
++				// Mechacon version prior to v6.6 doesnt support SCMD 3E command
++				if ((temp_mechaver[1] < 6) || ((temp_mechaver[1] == 6) && (temp_mechaver[2] < 6)))
++					cdvd.SCMDResultBuff[0] = 0x80;
++				else
++				{
++					cdvdWriteRegionParams(&cdvd.SCMDParamBuff[2]);
++					cdvd.SCMDResultBuff[0] = 0; // returns 0 on success
++				}
+ 				break;
+ 
+ 			case 0x40: // CdOpenConfig (3:1)
+@@ -2955,6 +4250,7 @@ static void cdvdWrite16(u8 rt) // SCOMMAND
+ 			case 0x42: // CdWriteConfig (16:1)
+ 				SetSCMDResultSize(1);
+ 				cdvdWriteConfig(&cdvd.SCMDParamBuff[0]);
++				cdvd.SCMDResultBuff[0] = 0; // returns 0 on success
+ 				break;
+ 
+ 			case 0x43: // CdCloseConfig (0:1)
+@@ -2968,239 +4264,472 @@ static void cdvdWrite16(u8 rt) // SCOMMAND
+ 
+ 			case 0x80: // secrman: __mechacon_auth_0x80
+ 				SetSCMDResultSize(1); //in:1
+-				cdvd.mg_datatype = 0; //data
+-				cdvd.SCMDResultBuff[0] = 0;
++				cdvd.SCMDResultBuff[0] = 0x80;
++				if (cdvd.mecha_state)
++				{
++					if (cdvd.SCMDParamCnt == 1)
++					{
++						cdvd.mecha_state = MECHA_STATE_READY;
++						cdvd.mecha_result = MECHA_RESULT_0;
++						cdvd.mecha_errorcode = 0;
++						if (cdvd.SCMDParamBuff[0] < 0x10)
++							cdvd.SCMDResultBuff[0] = 0;
++					}
++				}
+ 				break;
+ 
+ 			case 0x81: // secrman: __mechacon_auth_0x81
+ 				SetSCMDResultSize(1); //in:1
+-				cdvd.mg_datatype = 0; //data
+-				cdvd.SCMDResultBuff[0] = 0;
++				cdvd.SCMDResultBuff[0] = 0x80;
++				if (cdvd.mecha_state)
++				{
++					if (cdvd.SCMDParamCnt == 1)
++					{
++						cdvd.mecha_state = MECHA_STATE_READY;
++						uint8_t cardKeySlot = cdvd.SCMDParamBuff[0] & 0x3F;
++						uint8_t cardKeyIndex = (cdvd.SCMDParamBuff[0] >> 6) & 3;
++						if (cardKeySlot < 0x10 && cardKeyIndex != 3)
++						{
++							cdvd.cardKeySlot = cardKeySlot;
++							cdvd.cardKeyIndex = cardKeyIndex;
++							cdvd.mecha_state = MECHA_STATE_KEY_INDEXES_SET;
++							cdvd.SCMDResultBuff[0] = 0;
++						}
++					}
++				}
+ 				break;
+ 
+ 			case 0x82: // secrman: __mechacon_auth_0x82
+ 				SetSCMDResultSize(1); //in:16
+-				cdvd.SCMDResultBuff[0] = 0;
++				if (cdvd.mecha_state == MECHA_STATE_KEY_INDEXES_SET && cdvd.SCMDParamCnt == 16)
++				{
++					memcpy(cdvd.memcard_iv, cdvd.SCMDParamBuff, 8);
++					memcpy(cdvd.memcard_seed, &cdvd.SCMDParamBuff[8], 8);
++					cdvd.mecha_state = MECHA_STATE_CARD_IV_SEED_SET;
++					cdvd.SCMDResultBuff[0] = 0;
++				}
++				else
++				{
++					cdvd.mecha_state = MECHA_STATE_READY;
++					cdvd.SCMDResultBuff[0] = 0x80;
++				}
+ 				break;
+ 
+ 			case 0x83: // secrman: __mechacon_auth_0x83
+ 				SetSCMDResultSize(1); //in:8
+-				cdvd.SCMDResultBuff[0] = 0;
++				if (cdvd.mecha_state == MECHA_STATE_CARD_IV_SEED_SET && cdvd.SCMDParamCnt == 8)
++				{
++					memcpy(cdvd.memcard_nonce, cdvd.SCMDParamBuff, 8);
++					cdvd.mecha_state = MECHA_STATE_CARD_NONCE_SET;
++					executeMechaHandler();
++					cdvd.SCMDResultBuff[0] = 0;
++				}
++				else
++				{
++					cdvd.mecha_state = MECHA_STATE_READY;
++					cdvd.SCMDResultBuff[0] = 0x80;
++				}
+ 				break;
+ 
+-			case 0x84: // secrman: __mechacon_auth_0x84
+-				SetSCMDResultSize(1 + 8 + 4); //in:0
+-				cdvd.SCMDResultBuff[0] = 0;
+-
+-				cdvd.SCMDResultBuff[1] = 0x21;
+-				cdvd.SCMDResultBuff[2] = 0xdc;
+-				cdvd.SCMDResultBuff[3] = 0x31;
+-				cdvd.SCMDResultBuff[4] = 0x96;
+-				cdvd.SCMDResultBuff[5] = 0xce;
+-				cdvd.SCMDResultBuff[6] = 0x72;
+-				cdvd.SCMDResultBuff[7] = 0xe0;
+-				cdvd.SCMDResultBuff[8] = 0xc8;
+-
+-				cdvd.SCMDResultBuff[9] = 0x69;
+-				cdvd.SCMDResultBuff[10] = 0xda;
+-				cdvd.SCMDResultBuff[11] = 0x34;
+-				cdvd.SCMDResultBuff[12] = 0x9b;
++			case 0x84: // secrman: __mechacon_auth_0x84, supported by mecha 3.9
++				if (cdvd.mecha_state == MECHA_STATE_CARD_CHALLANGE_GENERATED && cdvd.SCMDParamCnt == 0)
++				{
++					SetSCMDResultSize(1 + 8 + 4);
++					cdvd.SCMDResultBuff[0] = 0;
++					memcpy(&cdvd.SCMDResultBuff[1], cdvd.memcard_challenge1, 8);
++					memcpy(&cdvd.SCMDResultBuff[9], cdvd.memcard_challenge2, 4);
++					cdvd.mecha_state = MECHA_STATE_CARD_CHALLENGE12_SENT;
++				}
++				else
++				{
++					SetSCMDResultSize(1);
++					cdvd.SCMDResultBuff[0] = 0x80;
++					cdvd.mecha_state = MECHA_STATE_READY;
++				}
+ 				break;
+ 
+-			case 0x85: // secrman: __mechacon_auth_0x85
+-				SetSCMDResultSize(1 + 4 + 8); //in:0
+-				cdvd.SCMDResultBuff[0] = 0;
+-
+-				cdvd.SCMDResultBuff[1] = 0xeb;
+-				cdvd.SCMDResultBuff[2] = 0x01;
+-				cdvd.SCMDResultBuff[3] = 0xc7;
+-				cdvd.SCMDResultBuff[4] = 0xa9;
+-
+-				cdvd.SCMDResultBuff[5] = 0x3f;
+-				cdvd.SCMDResultBuff[6] = 0x9c;
+-				cdvd.SCMDResultBuff[7] = 0x5b;
+-				cdvd.SCMDResultBuff[8] = 0x19;
+-				cdvd.SCMDResultBuff[9] = 0x31;
+-				cdvd.SCMDResultBuff[10] = 0xa0;
+-				cdvd.SCMDResultBuff[11] = 0xb3;
+-				cdvd.SCMDResultBuff[12] = 0xa3;
++			case 0x85: // secrman: __mechacon_auth_0x85, supported by mecha 3.9
++				if (cdvd.mecha_state == MECHA_STATE_CARD_CHALLENGE12_SENT && cdvd.SCMDParamCnt == 0)
++				{
++					SetSCMDResultSize(1 + 4 + 8);
++					cdvd.SCMDResultBuff[0] = 0;
++					memcpy(&cdvd.SCMDResultBuff[1], &cdvd.memcard_challenge2[4], 4);
++					memcpy(&cdvd.SCMDResultBuff[5], cdvd.memcard_challenge3, 8);
++					cdvd.mecha_state = MECHA_STATE_CARD_CHALLENGE23_SENT;
++				}
++				else
++				{
++					SetSCMDResultSize(1);
++					cdvd.SCMDResultBuff[0] = 0x80;
++				}
+ 				break;
+ 
+ 			case 0x86: // secrman: __mechacon_auth_0x86
+ 				SetSCMDResultSize(1); //in:16
+-				cdvd.SCMDResultBuff[0] = 0;
++				if (cdvd.mecha_state == MECHA_STATE_CARD_CHALLENGE23_SENT && cdvd.SCMDParamCnt == 16)
++				{
++					memcpy(cdvd.memcard_reponse1, cdvd.SCMDParamBuff, 8);
++					memcpy(cdvd.memcard_reponse2, &cdvd.SCMDParamBuff[8], 8);
++					cdvd.mecha_state = MECHA_STATE_CARD_RESPONSE12_RECEIVED;
++					cdvd.SCMDResultBuff[0] = 0;
++				}
++				else
++				{
++					cdvd.SCMDResultBuff[0] = 0x80;
++					cdvd.mecha_state = MECHA_STATE_READY;
++				}
+ 				break;
+ 
+ 			case 0x87: // secrman: __mechacon_auth_0x87
+ 				SetSCMDResultSize(1); //in:8
+-				cdvd.SCMDResultBuff[0] = 0;
++				if (cdvd.mecha_state == MECHA_STATE_CARD_RESPONSE12_RECEIVED && cdvd.SCMDParamCnt == 8)
++				{
++					memcpy(cdvd.memcard_reponse3, cdvd.SCMDParamBuff, 8);
++					cdvd.mecha_state = MECHA_STATE_CARD_RESPONSE3_RECEIVED;
++					executeMechaHandler();
++					cdvd.SCMDResultBuff[0] = 0;
++				}
++				else
++				{
++					cdvd.mecha_state = MECHA_STATE_READY;
++					cdvd.SCMDResultBuff[0] = 0x80;
++				}
+ 				break;
+ 
+-			case 0x8D: // sceMgWriteData
+-				SetSCMDResultSize(1); //in:length<=16
+-				if (cdvd.mg_size + cdvd.SCMDParamCnt > cdvd.mg_maxsize)
++			case 0x88: // secrman: __mechacon_auth_0x88
++				SetSCMDResultSize(1); //in:0
++				if (cdvd.mecha_state == MECHA_STATE_CARD_VERIFIED && cdvd.SCMDParamCnt == 0)
+ 				{
+-					cdvd.SCMDResultBuff[0] = 0x80;
++					cdvd.SCMDResultBuff[0] = 0;
+ 				}
+ 				else
+ 				{
+-					memcpy(&cdvd.mg_buffer[cdvd.mg_size], cdvd.SCMDParamBuff, cdvd.SCMDParamCnt);
+-					cdvd.mg_size += cdvd.SCMDParamCnt;
+-					cdvd.SCMDResultBuff[0] = 0; // 0 complete ; 1 busy ; 0x80 error
++					cdvd.SCMDResultBuff[0] = 0x80;
+ 				}
+ 				break;
+ 
+-			case 0x8E: // sceMgReadData
+-				SetSCMDResultSize(std::min(16, cdvd.mg_size));
+-				memcpy(&cdvd.SCMDResultBuff[0], &cdvd.mg_buffer[0], cdvd.SCMDResultCnt);
+-				cdvd.mg_size -= cdvd.SCMDResultCnt;
+-				memcpy(&cdvd.mg_buffer[0], &cdvd.mg_buffer[cdvd.SCMDResultCnt], cdvd.mg_size);
++			case 0x8C:
++				SetSCMDResultSize(1); //in:0
++				executeMechaHandler();
++				cdvd.mecha_result = MECHA_RESULT_0;
++				cdvd.mecha_state = MECHA_STATE_READY;
++				cdvd.SCMDResultBuff[0] = 0;
+ 				break;
+ 
+-			case 0x88: // secrman: __mechacon_auth_0x88	//for now it is the same; so, fall;)
+-			case 0x8F: // secrman: __mechacon_auth_0x8F
+-				SetSCMDResultSize(1); //in:0
+-				if (cdvd.mg_datatype == 1) // header data
+-				{
+-					int bit_ofs = 0;
++			case 0x8D: // sceMgWriteData
++				SetSCMDResultSize(1); //in:length<=16
++				cdvd.SCMDResultBuff[0] = 0x80;
+ 
+-					if ((cdvd.mg_maxsize != cdvd.mg_size) || (cdvd.mg_size < 0x20) || (cdvd.mg_size != GetBufferU16(&cdvd.mg_buffer[0], 0x14)))
++				if (cdvd.SCMDParamCnt &&
++					(cdvd.mecha_state == MECHA_STATE_KELF_HEADER_PARAMS_SET ||
++						cdvd.mecha_state == MECHA_STATE_DATA_IN_LENGTH_SET ||
++						cdvd.mecha_state == MECHA_STATE_CRYPTO_DATA_IN_SIZE_SET) &&
++					cdvd.data_buffer_offset + cdvd.SCMDParamCnt <= 0x800)
++				{
++					memcpy(&cdvd.data_buffer[cdvd.data_buffer_offset], cdvd.SCMDParamBuff, cdvd.SCMDParamCnt);
++					cdvd.data_buffer_offset += cdvd.SCMDParamCnt;
++					switch (cdvd.mecha_state)
+ 					{
+-						fail_pol_cal();
++						case MECHA_STATE_KELF_HEADER_PARAMS_SET:
++							if (cdvd.DataSize <= cdvd.data_buffer_offset)
++							{
++								cdvd.mecha_state = MECHA_STATE_KELF_HEADER_RECEIVED;
++								executeMechaHandler();
++							}
++						break;
++						case MECHA_STATE_DATA_IN_LENGTH_SET:
++							if (cdvd.DataSize <= cdvd.data_buffer_offset)
++							{
++								cdvd.mecha_state = MECHA_STATE_KELF_CONTENT_RECEIVED;
++								executeMechaHandler();
++							}
++						break;
++						case MECHA_STATE_CRYPTO_DATA_IN_SIZE_SET:
++							if (cdvd.DataSize <= cdvd.data_buffer_offset)
++							{
++								cdvd.mecha_state = MECHA_STATE_CRYPTO_DATA_RECVED;
++								executeMechaHandler();
++							}
+ 						break;
+-					}
+ 
+-					std::string zoneStr;
+-					for (int i = 0; i < 8; i++)
+-					{
+-						if (cdvd.mg_buffer[0x1C] & (1 << i))
+-							zoneStr += mg_zones[i];
++						default:
++						break;
+ 					}
++					cdvd.SCMDResultBuff[0] = 0;
++				}
++				break;
+ 
+-					Console.WriteLn("[MG] ELF_size=0x%X Hdr_size=0x%X unk=0x%X flags=0x%X count=%d zones=%s",
+-						*(u32*)&cdvd.mg_buffer[0x10], *(u16*)&cdvd.mg_buffer[0x14], *(u16*)&cdvd.mg_buffer[0x16],
+-						*(u16*)&cdvd.mg_buffer[0x18], *(u16*)&cdvd.mg_buffer[0x1A],
+-						zoneStr.c_str());
+-
+-					bit_ofs = mg_BIToffset(&cdvd.mg_buffer[0]);
+-
+-					const size_t buf_size = sizeof(cdvd.mg_buffer);
+-
+-					if (bit_ofs < 0x20 || (size_t)bit_ofs > buf_size)
++			case 0x8E: // sceMgReadData
++				SetSCMDResultSize(1);
++				if (cdvd.SCMDParamCnt == 0 &&
++					(cdvd.mecha_state == MECHA_STATE_BIT_LENGTH_SENT ||
++						cdvd.mecha_state == MECHA_STATE_DATA_OUT_LENGTH_SET ||
++						cdvd.mecha_state == MECHA_STATE_CRYPTO_DATA_OUT_SIZE_SET) &&
++					cdvd.data_out_offset <= cdvd.DataSize)
++				{
++					uint16_t len = cdvd.DataSize - cdvd.data_out_offset;
++					if (len > 0x10)
++						len = 0x10;
++					SetSCMDResultSize(len);
++					for (int i = 0; i < len; i++)
+ 					{
+-						fail_pol_cal();
+-						break;
++						cdvd.SCMDResultBuff[i] = *cdvd.data_out_ptr++;
+ 					}
++					cdvd.data_out_offset += len;
+ 
+-					const size_t kbit_ofs = bit_ofs - 0x20;
+-					const size_t kcon_ofs = bit_ofs - 0x10;
+-
+-					std::memcpy(&cdvd.mg_kbit[0], &cdvd.mg_buffer[kbit_ofs], 0x10);
+-					std::memcpy(&cdvd.mg_kcon[0], &cdvd.mg_buffer[kcon_ofs], 0x10);
+-
+-					if ((cdvd.mg_buffer[bit_ofs + 5] || cdvd.mg_buffer[bit_ofs + 6] || cdvd.mg_buffer[bit_ofs + 7]) ||
+-						(GetBufferU16(&cdvd.mg_buffer[0],bit_ofs + 4) * 16 + bit_ofs + 8 + 16 != GetBufferU16(&cdvd.mg_buffer[0], 0x14)))
++					if (cdvd.DataSize <= cdvd.data_out_offset)
+ 					{
+-						fail_pol_cal();
+-						break;
++						switch (cdvd.mecha_state)
++						{
++							case MECHA_STATE_BIT_LENGTH_SENT:
++								cdvd.mecha_state = MECHA_STATE_KELF_CONTENT_DECRYPT_IN_PROGRESS;
++							break;
++							case MECHA_STATE_DATA_OUT_LENGTH_SET:
++								if (cdvd.currentBlockIdx >= cdvd.lastBitTable)
++									cdvd.mecha_state = MECHA_STATE_READY;
++								else
++									cdvd.mecha_state = MECHA_STATE_KELF_CONTENT_DECRYPT_IN_PROGRESS;
++							break;
++							case MECHA_STATE_CRYPTO_DATA_OUT_SIZE_SET:
++								cdvd.mecha_state = MECHA_STATE_CRYPTO_KEYGEN_DONE;
++							break;
++							default:
++							break;
++						}
+ 					}
+ 				}
+-				cdvd.SCMDResultBuff[0] = 0; // 0 complete ; 1 busy ; 0x80 error
++				else
++				{
++					SetSCMDResultSize(0);
++					cdvd.mecha_state = MECHA_STATE_READY;
++				}
++				break;
++			
++		case 0x8F: // secrman: __mechacon_auth_0x8F
++				SetSCMDResultSize(1); //in:0
++				cdvd.SCMDResultBuff[0] = 0x80;
++				if (cdvd.SCMDParamCnt)
++					break;
++				switch (cdvd.mecha_state)
++				{
++					case MECHA_STATE_CARD_NONCE_SET:
++					case MECHA_STATE_CARD_CHALLANGE_GENERATED:
++						if (cdvd.mecha_result == MECHA_RESULT_CARD_CHALLANGE_GENERATED)
++						{
++							cdvd.mecha_state = MECHA_STATE_CARD_CHALLANGE_GENERATED;
++							cdvd.SCMDResultBuff[0] = 0;
++						}
++					break;
++					case MECHA_STATE_CARD_RESPONSE3_RECEIVED:
++					case MECHA_STATE_CARD_VERIFIED:
++						if (cdvd.mecha_result == MECHA_RESULT_CARD_VERIFIED)
++						{
++							cdvd.mecha_state = MECHA_STATE_CARD_VERIFIED;
++							cdvd.SCMDResultBuff[0] = 0;
++						}
++					break;
++					case MECHA_STATE_KELF_HEADER_RECEIVED:
++					case MECHA_STATE_KELF_HEADER_VERIFED:
++						if (cdvd.mecha_result == MECHA_RESULT_KELF_HEADER_VERIFED)
++						{
++							cdvd.mecha_state = MECHA_STATE_KELF_HEADER_VERIFED;
++							cdvd.SCMDResultBuff[0] = 0;
++						}
++						else if (cdvd.mecha_result == MECHA_RESULT_FAILED)
++						{
++							cdvd.mecha_state = MECHA_STATE_READY;
++							cdvd.SCMDResultBuff[0] = cdvd.mecha_errorcode;
++						}
++					break;
++					case MECHA_STATE_DATA_IN_LENGTH_SET:
++					case MECHA_STATE_UNK17:
++					case MECHA_STATE_KELF_CONTENT_RECEIVED:
++						if (cdvd.mecha_result == MECHA_RESULT_KELF_CONTENT_DECRYPTED)
++						{
++							if (cdvd.mode == 2 || cdvd.mode == 3)
++							{
++								if (cdvd.currentBlockIdx >= cdvd.lastBitTable)
++									cdvd.mecha_state = MECHA_STATE_KELF_CONTENT_DECRYPT_DONE;
++								else
++									cdvd.mecha_state = MECHA_STATE_KELF_CONTENT_DECRYPT_IN_PROGRESS;
++							}
++							else
++							{
++								cdvd.mecha_state = MECHA_STATE_UNK17;
++							}
++							cdvd.SCMDResultBuff[0] = 0;
++						}
++						else if (cdvd.mecha_result == MECHA_RESULT_FAILED)
++						{
++							cdvd.mecha_state = MECHA_STATE_READY;
++							cdvd.SCMDResultBuff[0] = cdvd.mecha_errorcode;
++						}
++					break;
++					default:
++					break;
++				}
+ 				break;
+ 
+ 			case 0x90: // sceMgWriteHeaderStart
+ 				SetSCMDResultSize(1); //in:5
+-				cdvd.mg_size = 0;
+-				cdvd.mg_datatype = 1; //header data
+-				Console.WriteLn("[MG] hcode=%d cnum=%d a2=%d length=0x%X",
+-					cdvd.SCMDParamBuff[0], cdvd.SCMDParamBuff[3], cdvd.SCMDParamBuff[4], cdvd.mg_maxsize = cdvd.SCMDParamBuff[1] | (static_cast<int>(cdvd.SCMDParamBuff[2]) << 8));
+-
+-				cdvd.SCMDResultBuff[0] = 0; // 0 complete ; 1 busy ; 0x80 error
++				cdvd.SCMDResultBuff[0] = 0x80;
++				if (cdvd.mecha_state && cdvd.SCMDParamCnt == 5)
++				{
++					cdvd.mode = cdvd.SCMDParamBuff[0];
++					cdvd.DataSize = *(uint16_t*)&cdvd.SCMDParamBuff[1];
++					cdvd.cardKeySlot = cdvd.SCMDParamBuff[3];
++					cdvd.mode3KeyIndex = cdvd.SCMDParamBuff[4];
++					cdvd.data_buffer_offset = 0;
++					cdvd.mecha_state = MECHA_STATE_READY;
++
++					if (cdvd.mode <= 3 && cdvd.DataSize <= 0x800)
++					{
++						if (cdvd.mode == 0 || (cdvd.cardKeySlot <= 0x10 && ((cdvd.mode == 1 || cdvd.mode == 2) || cdvd.mode3KeyIndex < 0x10)))
++						{
++							cdvd.mecha_state = MECHA_STATE_KELF_HEADER_PARAMS_SET;
++							cdvd.SCMDResultBuff[0] = 0;
++						}
++					}
++				}
++				else
++				{
++					cdvd.mecha_state = MECHA_STATE_READY;
++				}
+ 				break;
+ 
+ 			case 0x91: // sceMgReadBITLength
+ 			{
+-				SetSCMDResultSize(3); //in:0
+-				const int bit_ofs = mg_BIToffset(&cdvd.mg_buffer[0]);
+-
+-				if (bit_ofs < 0)
+-				{
+-					fail_pol_cal();
+-					break;
+-				}
+-
+-				const size_t bufsize = sizeof(cdvd.mg_buffer);
+-				const size_t ofs = static_cast<size_t>(bit_ofs);
+-
+-				if (ofs > bufsize - 5) // Make sure we can read the block count
++				if (cdvd.mecha_state == MECHA_STATE_KELF_HEADER_VERIFED && cdvd.SCMDParamCnt == 0)
+ 				{
+-					fail_pol_cal();
+-					break;
++					SetSCMDResultSize(3); //in:0
++					cdvd.SCMDResultBuff[0] = 0;
++					*(uint16_t*)&cdvd.SCMDResultBuff[1] = cdvd.bit_length;
++					cdvd.DataSize = cdvd.bit_length;
++					cdvd.data_out_offset = 0;
++					cdvd.data_out_ptr = (uint8_t*)cdvd.bitTablePtr;
++					cdvd.mecha_state = MECHA_STATE_BIT_LENGTH_SENT;
+ 				}
+-				const unsigned int blocks = static_cast<unsigned int>(cdvd.mg_buffer[ofs + 4]);
+-				const size_t copy_len = 8 + 16 * static_cast<size_t>(blocks);
+-
+-				if (copy_len > bufsize - ofs) // Make sure we can read the blocks
++				else
+ 				{
+-					fail_pol_cal();
+-					break;
++					SetSCMDResultSize(1); //in:0
++					cdvd.SCMDResultBuff[0] = 0x80;
++					cdvd.mecha_state = MECHA_STATE_READY;
+ 				}
+-
+-				std::memmove(&cdvd.mg_buffer[0], &cdvd.mg_buffer[ofs], copy_len);
+-
+-				cdvd.mg_maxsize = 0; // don't allow any write
+-				cdvd.mg_size = 8 + 16 * cdvd.mg_buffer[4]; //new offset, i just moved the data
+-				Console.WriteLn("[MG] BIT count=%d", cdvd.mg_buffer[4]);
+-
+-				cdvd.SCMDResultBuff[0] = (cdvd.mg_datatype == 1) ? 0 : 0x80; // 0 complete ; 1 busy ; 0x80 error
+-				cdvd.SCMDResultBuff[1] = (cdvd.mg_size >> 0) & 0xFF;
+-				cdvd.SCMDResultBuff[2] = (cdvd.mg_size >> 8) & 0xFF;
+ 				break;
+ 			}
+ 			case 0x92: // sceMgWriteDatainLength
+ 				SetSCMDResultSize(1); //in:2
+-				cdvd.mg_size = 0;
+-				cdvd.mg_datatype = 0; //data (encrypted)
+-				cdvd.mg_maxsize = cdvd.SCMDParamBuff[0] | (((int)cdvd.SCMDParamBuff[1]) << 8);
+-				cdvd.SCMDResultBuff[0] = 0; // 0 complete ; 1 busy ; 0x80 error
++				cdvd.SCMDResultBuff[0] = 0x80;
++				if (cdvd.mecha_state == MECHA_STATE_KELF_CONTENT_DECRYPT_IN_PROGRESS && cdvd.SCMDParamCnt == 2)
++				{
++					cdvd.DataSize = *(uint16_t*)cdvd.SCMDParamBuff;
++					uint16_t len = cdvd.bitBlocks[cdvd.currentBlockIdx].Size - cdvd.DoneBlocks;
++					if (len > 0x800)
++						len = 0x800;
++					if (cdvd.DataSize == len)
++					{
++						cdvd.data_buffer_offset = 0;
++						cdvd.mecha_state = MECHA_STATE_DATA_IN_LENGTH_SET;
++						cdvd.SCMDResultBuff[0] = 0;
++					}
++				}
++				else
++				{
++					cdvd.mecha_state = MECHA_STATE_READY;
++				}
+ 				break;
+ 
+ 			case 0x93: // sceMgWriteDataoutLength
+ 				SetSCMDResultSize(1); //in:2
+-				if (((cdvd.SCMDParamBuff[0] | (static_cast<int>(cdvd.SCMDParamBuff[1]) << 8)) == cdvd.mg_size) && (cdvd.mg_datatype == 0))
++				cdvd.SCMDResultBuff[0] = 0x80;
++				if (cdvd.mecha_state == MECHA_STATE_UNK17 && cdvd.SCMDParamCnt == 2)
+ 				{
+-					cdvd.mg_maxsize = 0; // don't allow any write
+-					cdvd.SCMDResultBuff[0] = 0; // 0 complete ; 1 busy ; 0x80 error
++					if (*(uint16_t*)cdvd.SCMDParamBuff == cdvd.DataSize)
++					{
++						cdvd.data_out_offset = 0;
++						cdvd.data_out_ptr = cdvd.data_buffer;
++						cdvd.mecha_state = MECHA_STATE_DATA_OUT_LENGTH_SET;
++						cdvd.SCMDResultBuff[0] = 0;
++					}
++				}
++				break;
++
++			case 0x94: // sceMgReadKbit - read first half of BIT key
++				if (cdvd.mecha_state == MECHA_STATE_KELF_CONTENT_DECRYPT_DONE && cdvd.SCMDParamCnt == 0)
++				{
++					SetSCMDResultSize(1 + 8);
++					memcpy(&cdvd.SCMDResultBuff[1], cdvd.pub_Kbit, 8);
++					cdvd.mecha_state = MECHA_STATE_KBIT1_SENT;
+ 				}
+ 				else
+ 				{
++					SetSCMDResultSize(1);
+ 					cdvd.SCMDResultBuff[0] = 0x80;
++					cdvd.mecha_state = MECHA_STATE_READY;
+ 				}
+ 				break;
+ 
+-			case 0x94: // sceMgReadKbit - read first half of BIT key
+-				SetSCMDResultSize(1 + 8); //in:0
+-				cdvd.SCMDResultBuff[0] = 0;
+-				memcpy(&cdvd.SCMDResultBuff[1], cdvd.mg_kbit, 8);
+-				break;
+-
+ 			case 0x95: // sceMgReadKbit2 - read second half of BIT key
+-				SetSCMDResultSize(1 + 8); //in:0
+-				cdvd.SCMDResultBuff[0] = 0;
+-				memcpy(&cdvd.SCMDResultBuff[1], cdvd.mg_kbit+8, 8);
++				if (cdvd.mecha_state == MECHA_STATE_KBIT1_SENT && cdvd.SCMDParamCnt == 0)
++				{
++					SetSCMDResultSize(1 + 8);
++					memcpy(&cdvd.SCMDResultBuff[1], &cdvd.pub_Kbit[8], 8);
++					cdvd.mecha_state = MECHA_STATE_KBIT2_SENT;
++				}
++				else
++				{
++					SetSCMDResultSize(1);
++					cdvd.SCMDResultBuff[0] = 0x80;
++					cdvd.mecha_state = MECHA_STATE_READY;
++				}
+ 				break;
+ 
+ 			case 0x96: // sceMgReadKcon - read first half of content key
+-				SetSCMDResultSize(1 + 8); //in:0
+-				cdvd.SCMDResultBuff[0] = 0;
+-				memcpy(&cdvd.SCMDResultBuff[1], cdvd.mg_kcon, 8);
++				if (cdvd.mecha_state == MECHA_STATE_KBIT2_SENT && cdvd.SCMDParamCnt == 0)
++				{
++					SetSCMDResultSize(1 + 8);
++					memcpy(&cdvd.SCMDResultBuff[1], cdvd.pub_Kc, 8);
++					cdvd.mecha_state = MECHA_STATE_KC1_SENT;
++				}
++				else
++				{
++					SetSCMDResultSize(1);
++					cdvd.SCMDResultBuff[0] = 0x80;
++					cdvd.mecha_state = MECHA_STATE_READY;
++				}
+ 				break;
+ 
+ 			case 0x97: // sceMgReadKcon2 - read second half of content key
+-				SetSCMDResultSize(1 + 8); //in:0
+-				cdvd.SCMDResultBuff[0] = 0;
+-				memcpy(&cdvd.SCMDResultBuff[1], cdvd.mg_kcon + 8, 8);
+-				break;
++				if (cdvd.mecha_state == MECHA_STATE_KC1_SENT && cdvd.SCMDParamCnt == 0)
++				{
++					SetSCMDResultSize(1 + 8);
++					memcpy(&cdvd.SCMDResultBuff[1], &cdvd.pub_Kc[8], 8);
++					if (cdvd.mode == 2 && cdvd.verifiedKelfHeader.Flags & 2)
++						cdvd.mecha_state = MECHA_STATE_KC2_SENT;
++					else
++						cdvd.mecha_state = MECHA_STATE_READY;
++				}
++				else
++				{
++					SetSCMDResultSize(1);
++					cdvd.SCMDResultBuff[0] = 0x80;
++					cdvd.mecha_state = MECHA_STATE_READY;
++				}
++			break;
++
++			case 0x98: // sceMgReadKcon2 - read second half of content key
++				if (cdvd.mecha_state == MECHA_STATE_KC2_SENT && cdvd.SCMDParamCnt == 0)
++				{
++					SetSCMDResultSize(1 + 8);
++					memcpy(&cdvd.SCMDResultBuff[1], cdvd.pub_icvps2, 8);
++					cdvd.mecha_state = MECHA_STATE_READY;
++				}
++				else
++				{
++					SetSCMDResultSize(1);
++					cdvd.SCMDResultBuff[0] = 0x80;
++					cdvd.mecha_state = MECHA_STATE_READY;
++				}
+ 
+ 			default:
+ 				SetSCMDResultSize(1); //in:0
+diff --git a/pcsx2/CDVD/CDVD.h b/pcsx2/CDVD/CDVD.h
+index a09d9c0..089ba4f 100644
+--- a/pcsx2/CDVD/CDVD.h
++++ b/pcsx2/CDVD/CDVD.h
+@@ -3,6 +3,16 @@
+ 
+ #pragma once
+ 
++#include "common/Pcsx2Defs.h"
++
++enum class SecurityKeyStoreMode : u8
++{
++	Dev = 0,
++	Retail = 1,
++	Prototype = 2,
++	Arcade = 3,
++};
++
+ #include "CDVDcommon.h"
+ 
+ #include <memory>
+@@ -91,6 +101,102 @@ struct cdvdTrayTimer
+ 	TrayStates trayState;
+ };
+ 
++enum MECHA_STATE
++{
++	MECHA_STATE_0 = 0,
++	MECHA_STATE_READY = 1,
++	MECHA_STATE_KEY_INDEXES_SET = 2,
++	MECHA_STATE_CARD_IV_SEED_SET = 3,
++	MECHA_STATE_CARD_NONCE_SET = 4,
++	MECHA_STATE_CARD_CHALLANGE_GENERATED = 5,
++	MECHA_STATE_CARD_CHALLENGE12_SENT = 6,
++	MECHA_STATE_CARD_CHALLENGE23_SENT = 7,
++	MECHA_STATE_CARD_RESPONSE12_RECEIVED = 8,
++	MECHA_STATE_CARD_RESPONSE3_RECEIVED = 9,
++	MECHA_STATE_CARD_VERIFIED = 10,
++	MECHA_STATE_KELF_HEADER_PARAMS_SET = 11,
++	MECHA_STATE_KELF_HEADER_RECEIVED = 12,
++	MECHA_STATE_KELF_HEADER_VERIFED = 13,
++	MECHA_STATE_BIT_LENGTH_SENT = 14,
++	MECHA_STATE_KELF_CONTENT_DECRYPT_IN_PROGRESS = 15,
++	MECHA_STATE_DATA_IN_LENGTH_SET = 16,
++	MECHA_STATE_UNK17 = 17,
++	MECHA_STATE_DATA_OUT_LENGTH_SET = 18,
++	MECHA_STATE_KELF_CONTENT_RECEIVED = 19,
++	MECHA_STATE_KELF_CONTENT_DECRYPT_DONE = 20,
++	MECHA_STATE_KBIT1_SENT = 21,
++	MECHA_STATE_KBIT2_SENT = 22,
++	MECHA_STATE_KC1_SENT = 23,
++	MECHA_STATE_KC2_SENT = 24,
++	MECHA_STATE_CRYPTO_IV_SET = 25,
++	MECHA_STATE_CRYPTO_KEY_RECEIVED = 26,
++	MECHA_STATE_CRYPTO_KEYGEN_DONE = 27,
++	MECHA_STATE_CRYPTO_DATA_IN_SIZE_SET = 28,
++	MECHA_STATE_CRYPTO_CRYPT_DONE = 29,
++	MECHA_STATE_CRYPTO_DATA_OUT_SIZE_SET = 30,
++	MECHA_STATE_CRYPTO_DATA_RECVED = 31,
++};
++
++enum MECHA_RESULT
++{
++	MECHA_RESULT_0 = 0x0,
++	MECHA_RESULT_0x100 = 0x100,
++	MECHA_RESULT_CARD_CHALLANGE_GENERATED = 0x204,
++	MECHA_RESULT_CARD_VERIFIED = 0x209,
++	MECHA_RESULT_KELF_HEADER_VERIFED = 0x20C,
++	MECHA_RESULT_KELF_CONTENT_DECRYPTED = 0x213,
++	MECHA_RESULT_CRYPTO_KEYGEN_DONE = 0x21A,
++	MECHA_RESULT_CRYPTO_CRYPT_DONE = 0x21F,
++	MECHA_RESULT_FAILED = 0x300,
++};
++
++#pragma pack(push, 1)
++struct KELFHeader
++{
++	uint8_t Nonce[16];
++	uint32_t ContentSize; // Sometimes not...
++	uint16_t HeaderSize;
++	uint8_t SystemType;
++	uint8_t ApplicationType;
++	uint16_t Flags;
++	uint16_t BanCount;
++	uint32_t RegionFlags;
++};
++
++struct ConsoleBan
++{
++	uint8_t iLinkID[8];
++	uint8_t consoleID[8];
++};
++
++#define BIT_BLOCK_ENCRYPTED 1
++#define BIT_BLOCK_SIGNED 2
++
++struct BitBlock
++{
++	uint32_t Size;
++	uint32_t Flags;
++	uint8_t Signature[8];
++};
++
++struct BitTable
++{
++	uint32_t HeaderSize;
++	uint8_t BlockCount;
++	uint8_t gap[3];
++
++	struct BitBlock Blocks[256];
++};
++#pragma pack(pop)
++
++
++struct BitBlockProccessed
++{
++	uint8_t Flags;
++	uint32_t Size;
++	uint8_t Signature[8];
++};
++
+ struct cdvdStruct
+ {
+ 	u8 nCommand;
+@@ -146,9 +252,49 @@ struct cdvdStruct
+ 	u8 mg_buffer[65536];
+ 	int mg_size;
+ 	int mg_maxsize;
+-	int mg_datatype; //0-data(encrypted); 1-header
+-	u8 mg_kbit[16];  //last BIT key 'seen'
+-	u8 mg_kcon[16];  //last content key 'seen'
++	int mg_datatype; // 0-data(encrypted); 1-header
++	u8 mg_kbit[16];
++	u8 mg_kcon[16];
++
++	bool mecha_hle;
++	uint8_t icvps2Key[16];
++	MECHA_STATE mecha_state;
++	MECHA_RESULT mecha_result;
++	uint8_t mecha_errorcode;
++	uint8_t cardKeySlot;
++	uint8_t cardKeyIndex;
++	uint8_t mode3KeyIndex;
++	uint8_t memcard_iv[8];
++	uint8_t memcard_seed[8];
++	uint8_t memcard_nonce[8];
++	uint8_t memcard_key[16];
++	uint8_t memcard_random[8];
++	uint8_t memcard_challenge1[8];
++	uint8_t memcard_challenge2[8];
++	uint8_t memcard_challenge3[8];
++	uint8_t memcard_reponse1[8];
++	uint8_t memcard_reponse2[8];
++	uint8_t memcard_reponse3[8];
++	uint8_t CardKey[16][8];
++	uint8_t mode;
++	uint16_t DataSize;
++	uint16_t data_buffer_offset;
++	uint8_t data_buffer[0x80000];
++	uint16_t bit_length;
++	uint16_t data_out_offset;
++	uint8_t Kc[16];
++	BitTable* bitTablePtr;
++	uint8_t* data_out_ptr;
++	uint16_t lastBitTable;
++	BitBlockProccessed bitBlocks[64];
++	uint8_t pub_icvps2[8];
++	uint8_t pub_Kbit[16];
++	uint8_t pub_Kc[16];
++	uint16_t DoneBlocks;
++	uint16_t currentBlockIdx;
++	KELFHeader verifiedKelfHeader;
++	uint8_t ContentLastCiphertext[8];
++	uint8_t SignatureLastCiphertext[8];
+ 
+ 	u8 TrayTimeout;
+ 	u8 Action;        // the currently scheduled emulated action
+@@ -188,6 +334,7 @@ extern void cdvdSetWaitForHostReads(bool wait);
+ extern void cdvdNewDiskCB();
+ extern u8 cdvdRead(u8 key);
+ extern void cdvdWrite(u8 key, u8 rt);
++extern bool cdvdHasCompleteMechaKeyset();
+ 
+ extern void cdvdGetDiscInfo(std::string* out_serial, std::string* out_elf_path, std::string* out_version, std::string* out_region, u32* out_crc,
+ 	CDVDDiscType* out_disc_type);
+@@ -197,4 +344,3 @@ extern bool cdvdLoadDiscElf(ElfObject* elfo, IsoReader& isor, const std::string_
+ 
+ extern s32 cdvdCtrlTrayOpen();
+ extern s32 cdvdCtrlTrayClose();
+-
+diff --git a/pcsx2/CDVD/CDVD_internal.h b/pcsx2/CDVD/CDVD_internal.h
+index cf4ac78..eb79e75 100644
+--- a/pcsx2/CDVD/CDVD_internal.h
++++ b/pcsx2/CDVD/CDVD_internal.h
+@@ -296,3 +296,41 @@ static constexpr u8 biosLangDefaults[11][16] =
+ 		{0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}, // Test (Japanese, as above)
+ 		{0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}, // Free (Japanese, no examples to use)
+ };
++
++static constexpr u8 MRenewalDate[16][6] =
++	{
++	{0x00, 0x03, 0x01, 0x20, 0x15, 0x28,}, // 5.0, 5.1
++	{0x00, 0x03, 0x03, 0x05, 0x22, 0x40,}, // 5.2, 5.3
++	{0x00, 0x03, 0x04, 0x08, 0x23, 0x27,}, // 5.4, 5.5
++	{0x00, 0x03, 0x06, 0x05, 0x23, 0x03,}, // 5.6, 5.7
++	{0x80, 0x00, 0x00, 0x00, 0x00, 0x00,}, // 5.8, 5.9 does not exist
++	{0x00, 0x03, 0x10, 0x08, 0x22, 0x00,}, // 5.10, 5.11
++	{0x00, 0x03, 0x11, 0x20, 0x20, 0x05,}, // 5.12, 5.13
++	{0x00, 0x04, 0x08, 0x25, 0x02, 0x12,}, // 5.14, 5.15
++	{0x00, 0x04, 0x06, 0x21, 0x09, 0x53,}, // 6.0, 6.1
++	{0x00, 0x04, 0x07, 0x20, 0x09, 0x04,}, // 6.2, 6.3
++	{0x00, 0x04, 0x12, 0x10, 0x01, 0x30,}, // 6.4, 6.5
++	{0x00, 0x05, 0x04, 0x27, 0x09, 0x17,}, // 6.6, 6.7
++	{0x80, 0x00, 0x00, 0x00, 0x00, 0x00,}, // 6.8, 6.9 does not exist
++	{0x00, 0x06, 0x03, 0x29, 0x06, 0x48,}, // 6.10, 6.11
++	{0x00, 0x07, 0x01, 0x29, 0x03, 0x47,}, // 6.12, 6.13
++	{0x00, 0x04, 0x04, 0x06, 0x13, 0x05,}, // 5.6MX, 5.7MX
++};
++
++static constexpr u8 RomverMecha[14][4] =
++	{
++	{0x00, 0x01, 0x02, 0x00,}, // 0100, 0101
++	{0x00, 0x02, 0x04, 0x00,}, // 0110
++	{0x00, 0x02, 0x04, 0x00,}, // 0120
++	{0x00, 0x00, 0x00, 0x00,}, // 0130 does not exist
++	{0x00, 0x00, 0x00, 0x00,}, // 0140 does not exist
++	{0x00, 0x02, 0x0C, 0x00,}, // 0150
++	{0x00, 0x03, 0x02, 0x00,}, // 0160
++	{0x00, 0x05, 0x04, 0x00,}, // 0170
++	{0x00, 0x05, 0x0A, 0x01,}, // 0180
++	{0x00, 0x05, 0x04, 0x00,}, // 0190
++	{0x00, 0x06, 0x04, 0x00,}, // 0200
++	{0x00, 0x05, 0x0E, 0x01,}, // 0210
++	{0x00, 0x06, 0x0C, 0x00,}, // 0220
++	{0x00, 0x06, 0x0C, 0x00,}, // 0230, 0x250
++};
+diff --git a/pcsx2/CMakeLists.txt b/pcsx2/CMakeLists.txt
+index 971e245..cd965be 100644
+--- a/pcsx2/CMakeLists.txt
++++ b/pcsx2/CMakeLists.txt
+@@ -8,6 +8,7 @@ else()
+ 	add_library(PCSX2)
+ endif()
+ target_link_libraries(PCSX2 PRIVATE PCSX2_FLAGS)
++target_link_libraries(PCSX2_FLAGS INTERFACE des)
+ 
+ target_compile_features(PCSX2_FLAGS INTERFACE cxx_std_17)
+ target_compile_definitions(PCSX2_FLAGS INTERFACE "${PCSX2_DEFS}")
+diff --git a/pcsx2/SaveState.h b/pcsx2/SaveState.h
+index 59622be..309d0bf 100644
+--- a/pcsx2/SaveState.h
++++ b/pcsx2/SaveState.h
+@@ -28,7 +28,7 @@ enum class FreezeAction
+ // [SAVEVERSION+]
+ // This informs the auto updater that the users savestates will be invalidated.
+ 
+-static const u32 g_SaveVersion = (0x9A59 << 16) | 0x0000;
++static const u32 g_SaveVersion = (0x9A5A << 16) | 0x0000;
+ 
+ 
+ // the freezing data between submodules and core
