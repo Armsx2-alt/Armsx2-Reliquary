@@ -21,6 +21,31 @@ jobs:
           sed -i '/INTERFACE des)/d' src/pcsx2/CMakeLists.txt
           sed -i 's|^\tCDVD/CDVD.cpp$|&\n\tCDVD/des.cpp|' src/pcsx2/CMakeLists.txt
           grep -q 'CDVD/des.cpp' src/pcsx2/CMakeLists.txt
+      - name: Also read keys from the data folder's bios, and log the result
+        run: |
+          cat > keys.py <<'PY'
+          import re
+          p = "src/pcsx2/CDVD/CDVD.cpp"
+          s = open(p).read()
+          s, n = re.subn(r'Path::Combine\(EmuFolders::Bios, "(civ|cks|eks|kek)\.bin"\)', r'MgKeyPath("\1.bin")', s)
+          helper = """static std::string MgKeyPath(const char* name)
+          {
+          \tstd::string path = Path::Combine(EmuFolders::Bios, name);
+          \tif (!FileSystem::FileExists(path.c_str()))
+          \t\tpath = Path::Combine(Path::Combine(EmuFolders::DataRoot, "bios"), name);
+          \treturn path;
+          }
+
+          """
+          s = s.replace("static bool cdvdReadMechaKeyFile(", helper + "static bool cdvdReadMechaKeyFile(", 1)
+          call = "\tif (cdvdLoadMechaKeyFiles())\n\t{\n"
+          fail = "\t\tcdvd.mecha_hle = true;\n"
+          assert n >= 4 and call in s and fail in s
+          s = s.replace(call, call + '\t\tConsole.WriteLn("[MG] Keys loaded");\n', 1)
+          s = s.replace(fail, fail + '\t\tConsole.Warning("[MG] Keys NOT loaded, checked %s", MgKeyPath("civ.bin").c_str());\n', 1)
+          open(p, "w").write(s)
+          PY
+          python3 keys.py
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
