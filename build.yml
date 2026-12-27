@@ -15,6 +15,12 @@ jobs:
           submodules: recursive
       - name: Apply the port
         run: git -C src apply ../armsx2-magicgate.patch
+      - name: Add the DES code to the core (Android skips the desktop library list)
+        run: |
+          cp src/3rdparty/des/des.cpp src/3rdparty/des/des.h src/pcsx2/CDVD/
+          sed -i '/INTERFACE des)/d' src/pcsx2/CMakeLists.txt
+          sed -i 's|^\tCDVD/CDVD.cpp$|&\n\tCDVD/des.cpp|' src/pcsx2/CMakeLists.txt
+          grep -q 'CDVD/des.cpp' src/pcsx2/CMakeLists.txt
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
