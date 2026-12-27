@@ -5,6 +5,7 @@ on:
 jobs:
   android:
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
@@ -14,7 +15,7 @@ jobs:
           path: src
           submodules: recursive
       - name: Apply the port
-        run: git -C src apply ../armsx2-magicgate.patch
+        run: git -C src apply --ignore-whitespace ../armsx2-magicgate.patch
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -30,7 +31,7 @@ jobs:
       - run: rustup target add aarch64-linux-android
       - name: Build APK (installs beside your current ARMSX2)
         working-directory: src/platforms/android
-        run: ./gradlew :app:assembleRelease --stacktrace -Parmsx2.applicationId=com.armsx2.mgtest
+        run: ./gradlew :app:assembleDebug --stacktrace -Parmsx2.applicationId=com.armsx2.mgtest
       - uses: actions/upload-artifact@v4
         with:
           name: armsx2-mgtest-apk
