@@ -61,3 +61,13 @@ jobs:
           name: armsx2-mgtest-apk
           path: src/platforms/android/app/build/outputs/apk/**/*.apk
           if-no-files-found: error
+      - name: Export updated patch
+        run: |
+          git -C src add -N .
+          git -C src diff > armsx2-magicgate-fixed.patch
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: armsx2-magicgate-fixed-patch
+          path: armsx2-magicgate-fixed.patch
