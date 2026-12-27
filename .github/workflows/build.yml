@@ -15,9 +15,23 @@ jobs:
           submodules: recursive
       - name: Apply the port
         run: git -C src apply ../armsx2-magicgate.patch
-      - name: Fix missing MagicGate HLE helpers and switch cases in CDVD.cpp
+      - name: Fix DES include/build and MagicGate helpers for Android
         run: |
           python3 - << 'EOF'
+          import shutil
+
+          # 1. Copy des.cpp and des.h right into pcsx2/CDVD/ so #include "des.h" always resolves
+          shutil.copy("src/3rdparty/des/des.h", "src/pcsx2/CDVD/des.h")
+          shutil.copy("src/3rdparty/des/des.cpp", "src/pcsx2/CDVD/des.cpp")
+
+          # 2. Add CDVD/des.cpp directly to pcsx2/CMakeLists.txt sources so it compiles & links
+          cm_path = "src/pcsx2/CMakeLists.txt"
+          cm = open(cm_path, encoding="utf-8").read()
+          cm = cm.replace("target_link_libraries(PCSX2_FLAGS INTERFACE des)\n", "")
+          cm = cm.replace("\tCDVD/CDVD.cpp\n", "\tCDVD/CDVD.cpp\n\tCDVD/des.cpp\n", 1)
+          open(cm_path, "w", encoding="utf-8").write(cm)
+
+          # 3. Fix missing helpers and switch cases in CDVD.cpp
           p = "src/pcsx2/CDVD/CDVD.cpp"
           s = open(p, encoding="utf-8").read()
           s = s.replace("\t\t\tcase CDVD_TYPE_DVDV:\n", "")
@@ -40,6 +54,10 @@ jobs:
           s = s.replace("\t\t\tdefault:\n\t\t\t\tSetSCMDResultSize(1); //in:0", "\t\t\t\tbreak;\n\n\t\t\tdefault:\n\t\t\t\tSetSCMDResultSize(1); //in:0", 1)
           open(p, "w", encoding="utf-8").write(s)
           EOF
+      - name: Export updated patch
+        run: |
+          git -C src add -N .
+          git -C src diff > armsx2-magicgate-fixed.patch
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -61,11 +79,6 @@ jobs:
           name: armsx2-mgtest-apk
           path: src/platforms/android/app/build/outputs/apk/**/*.apk
           if-no-files-found: error
-      - name: Export updated patch
-        run: |
-          git -C src add -N .
-          git -C src diff > armsx2-magicgate-fixed.patch
-
       - uses: actions/upload-artifact@v4
         if: always()
         with:
