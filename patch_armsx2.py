@@ -56,16 +56,15 @@ if os.path.exists(dev9_path):
         d9 = d9.replace(hook, replacement, 1)
         open(dev9_path, "w", encoding="utf-8").write(d9)
         print("Patched DEV9.cpp to keep Ethernet enabled unless toggled off")
-manifest_path = "src/platforms/android/app/src/main/AndroidManifest.xml"
+ manifest_path = "src/platforms/android/app/src/main/AndroidManifest.xml"
 m = open(manifest_path, encoding="utf-8").read()
 m = re.sub(
     r'<activity\b(?![^>]*supportsPictureInPicture)',
-    r'<activity android:supportsPictureInPicture="true" android:resizeableActivity="true"',
+    r'<activity android:supportsPictureInPicture="true"',
     m
 )
 open(manifest_path, "w", encoding="utf-8").write(m)
 
-# Guard NativeApp.pause() across ALL Kotlin files so PiP never pauses the VM
 all_kt = glob.glob("src/platforms/android/app/src/main/java/**/*.kt", recursive=True)
 for fpath in all_kt:
     txt = open(fpath, encoding="utf-8").read()
@@ -79,13 +78,29 @@ for fpath in all_kt:
         open(fpath, "w", encoding="utf-8").write(txt)
         print(f"Guarded NativeApp.pause() in {fpath}")
 
-# Inject PiP trigger, live PiP Console Log, and DEV9 ETH On/Off toggle button into MainActivity.kt (and any EmulationActivity.kt)
 for fpath in all_kt:
     if not (fpath.endswith("MainActivity.kt") or fpath.endswith("EmulationActivity.kt")):
         continue
     code = open(fpath, encoding="utf-8").read()
     if "enterPictureInPictureMode" in code:
         continue
+
+    has_on_resume = "fun onResume(" in code
+    if has_on_resume:
+        code = re.sub(
+            r'(override\s+fun\s+onResume\s*\(\s*\)\s*\{)',
+            r'\1\n        ensureDev9ToggleButton()',
+            code,
+            count=1
+        )
+        resume_block = ""
+    else:
+        resume_block = """
+    override fun onResume() {
+        super.onResume()
+        ensureDev9ToggleButton()
+    }"""
+
     pip_kt = r"""
     private var pipConsoleView: android.widget.TextView? = null
     private var dev9ToggleBtn: android.widget.TextView? = null
@@ -142,11 +157,7 @@ for fpath in all_kt:
         }
         root.addView(btn, lp)
         dev9ToggleBtn = btn
-    }
-    override fun onResume() {
-        super.onResume()
-        ensureDev9ToggleButton()
-    }
+    }""" + resume_block + r"""
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
@@ -177,3 +188,4 @@ for fpath in all_kt:
         code = code[:idx] + pip_kt + "\n}\n"
         open(fpath, "w", encoding="utf-8").write(code)
         print(f"Patched {fpath} with PiP, Live Console, and ETH Toggle")
+
