@@ -56,7 +56,7 @@ if os.path.exists(dev9_path):
         d9 = d9.replace(hook, replacement, 1)
         open(dev9_path, "w", encoding="utf-8").write(d9)
         print("Patched DEV9.cpp to keep Ethernet enabled unless toggled off")
- manifest_path = "src/platforms/android/app/src/main/AndroidManifest.xml"
+manifest_path = "src/platforms/android/app/src/main/AndroidManifest.xml"
 m = open(manifest_path, encoding="utf-8").read()
 m = re.sub(
     r'<activity\b(?![^>]*supportsPictureInPicture)',
