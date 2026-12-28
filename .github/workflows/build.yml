@@ -13,86 +13,11 @@ jobs:
           path: src
           submodules: recursive
 
-      - name: Apply the port
+      - name: Apply MagicGate port
         run: git -C src apply ../armsx2-magicgate.patch
 
-      - name: Fix DES build, CDVD.cpp errors, and add verbose emulog.txt diagnostics
-        run: |
-          python3 - << 'EOF'
-          import shutil
-
-          # 1. Copy des.cpp and des.h into pcsx2/CDVD/ and compile directly into PCSX2
-          shutil.copy("src/3rdparty/des/des.h", "src/pcsx2/CDVD/des.h")
-          shutil.copy("src/3rdparty/des/des.cpp", "src/pcsx2/CDVD/des.cpp")
-
-          cm_path = "src/pcsx2/CMakeLists.txt"
-          cm = open(cm_path, encoding="utf-8").read()
-          cm = cm.replace("target_link_libraries(PCSX2_FLAGS INTERFACE des)\n", "")
-          cm = cm.replace("\tCDVD/CDVD.cpp\n", "\tCDVD/CDVD.cpp\n\tCDVD/des.cpp\n", 1)
-          open(cm_path, "w", encoding="utf-8").write(cm)
-
-          # 2. Patch CDVD.cpp for Android compilation + rich emulog.txt output
-          p = "src/pcsx2/CDVD/CDVD.cpp"
-          s = open(p, encoding="utf-8").read()
-
-          # Remove undefined CDVD_TYPE_DVDV case labels
-          s = s.replace("\t\t\tcase CDVD_TYPE_DVDV:\n", "")
-
-          # Add missing mg_BIToffset helper (GetBufferU16 already exists in common/BitUtils.h)
-          helpers = """static int mg_BIToffset(const u8* buf)
-          {
-              const u16 bancount = GetBufferU16(buf, 0x1A);
-              int ofs = 0x20 + bancount * 16;
-              if (buf[0x18] & 1)
-                  ofs += buf[ofs] + 1;
-              return ofs + 8 + 32;
-          }
-
-          static bool cdvdWrite16MechaHle"""
-          s = s.replace("static bool cdvdWrite16MechaHle", helpers, 1)
-
-          # Fix missing break; on case 0x98 before default:
-          s = s.replace(
-              "\t\t\tdefault:\n\t\t\t\tSetSCMDResultSize(1); //in:0",
-              "\t\t\t\tbreak;\n\n\t\t\tdefault:\n\t\t\t\tSetSCMDResultSize(1); //in:0",
-              1
-          )
-
-          # Route KeyStore & MechaCon diagnostics to emulog.txt instead of stdout printf()
-          old_print_block = """\t// Print Calculated Keystore
-          \tprintf("===== KEYSTORE =====\\n\\n");"""
-          new_print_block = """\t// Log Keystore & MechaCon initialization to emulog.txt
-          \tINFO_LOG("[MagicGate] Loaded & decrypted MechaCon keystore (mode={})", static_cast<int>(keyStoreMode));
-          \tstd::fflush(nullptr);
-          \tprintf("===== KEYSTORE =====\\n\\n");"""
-          s = s.replace(old_print_block, new_print_block, 1)
-
-          # Log whether full MechaCon keyset or HLE fallback was activated on boot/reset
-          s = s.replace(
-              "\t\tcdvd.mecha_hle = false;",
-              '\t\tcdvd.mecha_hle = false;\n\t\tINFO_LOG("[MagicGate] Full MechaCon keyset active (civ/eks/cks/kek loaded from BIOS dir).");\n\t\tstd::fflush(nullptr);',
-              1
-          )
-          s = s.replace(
-              "\t\tcdvd.mecha_hle = true;",
-              '\t\tcdvd.mecha_hle = true;\n\t\tWARNING_LOG("[MagicGate] Keyfiles missing in BIOS dir; falling back to MechaCon HLE mode.");\n\t\tstd::fflush(nullptr);',
-              1
-          )
-
-          # Log every SCMD 0x80-0x98 MagicGate command and resulting state/error code to emulog.txt
-          old_scmd_tail = "\t\tcdvd.SCMDParamPos = 0;"
-          new_scmd_tail = """\t\tif (rt >= 0x80 && rt <= 0x98)
-          \t\t{
-          \t\t\tINFO_LOG("[MagicGate] SCMD 0x{:02X} | hle={} | state={} | res=0x{:03X} | err=0x{:02X} | ret0=0x{:02X}",
-          \t\t\t\trt, cdvd.mecha_hle, static_cast<int>(cdvd.mecha_state), static_cast<int>(cdvd.mecha_result),
-          \t\t\t\tcdvd.mecha_errorcode, cdvd.SCMDResultBuff[0]);
-          \t\t\tstd::fflush(nullptr);
-          \t\t}
-          \t\tcdvd.SCMDParamPos = 0;"""
-          s = s.replace(old_scmd_tail, new_scmd_tail, 1)
-
-          open(p, "w", encoding="utf-8").write(s)
-          EOF
+      - name: Patch CDVD, emulog.txt, and Android PiP Console
+        run: python3 patch_armsx2.py
 
       - name: Export updated patch
         run: |
