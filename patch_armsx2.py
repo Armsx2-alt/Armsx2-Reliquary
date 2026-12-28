@@ -36,7 +36,6 @@ s = s.replace(key_hook, """std::string path = Path::Canonicalize(filename);
 s = s.replace('\tprintf("===== KEYSTORE =====\\n\\n");', '\tINFO_LOG("[MagicGate] Keystore decrypted (mode={})", static_cast<int>(keyStoreMode)); std::fflush(nullptr);\n\tprintf("===== KEYSTORE =====\\n\\n");', 1)
 s = s.replace("\t\tcdvd.mecha_hle = false;", '\t\tcdvd.mecha_hle = false;\n\t\tINFO_LOG("[MagicGate] Full keyset active."); std::fflush(nullptr);', 1)
 s = s.replace("\t\tcdvd.mecha_hle = true;", '\t\tcdvd.mecha_hle = true;\n\t\tWARNING_LOG("[MagicGate] Keyfiles missing; using HLE mode."); std::fflush(nullptr);', 1)
-s = s.replace("\t\tcdvd.SCMDParamPos = 0;", '\t\tif (rt >= 0x80 && rt <= 0x98) { INFO_LOG("[MagicGate] SCMD 0x{:02X} hle={} st={} res=0x{:03X} err=0x{:02X} ret=0x{:02X}", rt, cdvd.mecha_hle, (int)cdvd.mecha_state, (int)cdvd.mecha_result, cdvd.mecha_errorcode, cdvd.SCMDResultBuff[0]); std::fflush(nullptr); }\n\t\tcdvd.SCMDParamPos = 0;', 1)
 open(p, "w", encoding="utf-8").write(s)
 
 # Prevent Android UI bridge from resetting DEV9 Ethernet off at launch; honor toggle file
@@ -129,6 +128,53 @@ first = d9.index("s32 DEV9open()")
 d9 = d9[:first] + helper + d9[first:]
 open(dev9_path, "w", encoding="utf-8").write(d9)
 print("Patched DEV9.cpp with Ethernet toggle override")
+
+# MagicGate/BIOS log: log real S-commands, and copy matching lines to logs/magicgate_log.txt
+def edit(path, old, repl, start=None):
+    text = open(path, encoding="utf-8").read()
+    at = text.index(start) if start else 0
+    assert old in text[at:], f"hook not found in {path}: {old}"
+    open(path, "w", encoding="utf-8").write(text[:at] + text[at:].replace(old, repl, 1))
+
+scmd_log = 'if (rt >= 0x80 && rt <= 0x98) { INFO_LOG("[MagicGate] SCMD 0x{:02X} hle={} st={} res=0x{:03X} err=0x{:02X} ret=0x{:02X}", rt, cdvd.mecha_hle, (int)cdvd.mecha_state, (int)cdvd.mecha_result, cdvd.mecha_errorcode, cdvd.SCMDResultBuff[0]); }\n'
+cdvd_cpp = "src/pcsx2/CDVD/CDVD.cpp"
+dispatcher = "static void cdvdWrite16(u8 rt) // SCOMMAND"
+# normal path first (last reset in the function), then the HLE early return
+edit(cdvd_cpp, "\t\tcdvd.SCMDParamPos = 0;\n\t\tcdvd.SCMDParamCnt = 0;\n", "\t\t" + scmd_log + "\t\tcdvd.SCMDParamPos = 0;\n\t\tcdvd.SCMDParamCnt = 0;\n", dispatcher)
+edit(cdvd_cpp, "cdvdWrite16MechaHle(rt))\n\t\t{\n", "cdvdWrite16MechaHle(rt))\n\t\t{\n\t\t\t" + scmd_log, dispatcher)
+
+console_cpp = "src/common/Console.cpp"
+edit(console_cpp, "#include <vector>\n", "#include <vector>\n#include <cstdio>\n")
+edit(console_cpp, "void Log::ExecuteCallbacks(LOGLEVEL level, ConsoleColors color, std::string_view message)\n{", r"""static void WriteMagicGateLog(std::string_view message)
+{
+	static const char* const words[] = {"[MagicGate]", "BIOS", "Mechacon", "NVRAM", "cdvdLoadElf", "ELF Loading", "rom0:"};
+	bool wanted = false;
+	for (const char* word : words)
+		wanted |= (message.find(word) != std::string_view::npos);
+	if (!wanted)
+		return;
+
+	static std::mutex mutex;
+	static std::FILE* file = nullptr;
+	const std::lock_guard lock(mutex);
+	if (!file)
+	{
+		const std::string dir = "/storage/emulated/0/Android/ArmReliquary/logs/";
+		std::rename((dir + "magicgate_log.txt").c_str(), (dir + "magicgate_log_previous.txt").c_str());
+		file = std::fopen((dir + "magicgate_log.txt").c_str(), "w");
+		if (!file)
+			return;
+	}
+	std::fprintf(file, "[%10.4f] %.*s\n", Log::GetCurrentMessageTime(), static_cast<int>(message.size()), message.data());
+	std::fflush(file);
+}
+
+void Log::ExecuteCallbacks(LOGLEVEL level, ConsoleColors color, std::string_view message)
+{""")
+edit(console_cpp, "\tif (level <= s_file_level)\n", "\tWriteMagicGateLog(message);\n\n\tif (level <= s_file_level)\n")
+
+edit("src/pcsx2/ps2/BiosTools.cpp", "\t// Checksum for ROM1, ROM2?", '\tConsole.WriteLn("BIOS %s loaded from %s", ext, Bios1.c_str());\n\t// Checksum for ROM1, ROM2?')
+print("Added magicgate_log.txt")
 
 manifest_path = "src/platforms/android/app/src/main/AndroidManifest.xml"
 m = open(manifest_path, encoding="utf-8").read()
