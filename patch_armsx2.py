@@ -25,12 +25,13 @@ static bool cdvdWrite16MechaHle"""
 s = s.replace("static bool cdvdWrite16MechaHle", helpers, 1)
 s = s.replace("\t\t\tdefault:\n\t\t\t\tSetSCMDResultSize(1); //in:0", "\t\t\t\tbreak;\n\n\t\t\tdefault:\n\t\t\t\tSetSCMDResultSize(1); //in:0", 1)
 
-# Always check /storage/emulated/0/Android/ArmReliquary/bios if keyfiles aren't in EmuFolders::Bios
-s = s.replace(
-    'const std::string path = Path::Combine(EmuFolders::Bios, filename);',
-    'std::string path = Path::Combine(EmuFolders::Bios, filename);\n\tif (!FileSystem::FileExists(path.c_str())) path = Path::Combine("/storage/emulated/0/Android/ArmReliquary/bios", filename);',
-    1
-)
+# Fall back to /storage/emulated/0/Android/ArmReliquary/bios if a keyfile isn't in EmuFolders::Bios
+key_hook = "const std::string path = Path::Canonicalize(filename);"
+assert key_hook in s, "keyfile hook not found"
+s = s.replace(key_hook, """std::string path = Path::Canonicalize(filename);
+\tif (!FileSystem::FileExists(path.c_str()))
+\t\tpath = Path::Combine("/storage/emulated/0/Android/ArmReliquary/bios", Path::GetFileName(filename));
+\tINFO_LOG("[MagicGate] Looking for {} at {}", description, path);""", 1)
 
 s = s.replace('\tprintf("===== KEYSTORE =====\\n\\n");', '\tINFO_LOG("[MagicGate] Keystore decrypted (mode={})", static_cast<int>(keyStoreMode)); std::fflush(nullptr);\n\tprintf("===== KEYSTORE =====\\n\\n");', 1)
 s = s.replace("\t\tcdvd.mecha_hle = false;", '\t\tcdvd.mecha_hle = false;\n\t\tINFO_LOG("[MagicGate] Full keyset active."); std::fflush(nullptr);', 1)
@@ -40,22 +41,28 @@ open(p, "w", encoding="utf-8").write(s)
 
 # Prevent Android UI bridge from resetting DEV9 Ethernet off at launch; honor toggle file
 dev9_path = "src/pcsx2/DEV9/DEV9.cpp"
-if os.path.exists(dev9_path):
-    d9 = open(dev9_path, encoding="utf-8").read()
-    hook = """\tif (config.EthEnable)
-\t{"""
-    replacement = """\t{
-\t\tFILE* f_off = std::fopen("/storage/emulated/0/Android/ArmReliquary/dev9_eth_disabled.flag", "rb");
-\t\tif (f_off) { std::fclose(f_off); config.EthEnable = false; INFO_LOG("[DEV9-Override] Ethernet disabled via toggle flag."); }
-\t\telse if (!config.EthEnable) { config.EthEnable = true; config.EthApi = Pcsx2Config::DEV9Options::NetApi::Sockets; std::strncpy(config.EthDevice, "wlan0", sizeof(config.EthDevice) - 1); INFO_LOG("[DEV9-Override] Forced EthEnable=true (sockets / wlan0)."); }
-\t\tstd::fflush(nullptr);
+d9 = open(dev9_path, encoding="utf-8").read()
+hook = "\tif (EmuConfig.DEV9.EthEnable)\n\t\tInitNet();"
+override = """\t// The ETH button's flag file overrides the saved setting at boot.
+\tif (FILE* f_off = std::fopen("/storage/emulated/0/Android/ArmReliquary/dev9_eth_disabled.flag", "rb"))
+\t{
+\t\tstd::fclose(f_off);
+\t\tEmuConfig.DEV9.EthEnable = false;
+\t\tConsole.WriteLn("[DEV9-Override] Ethernet disabled via toggle.");
 \t}
-\tif (config.EthEnable)
-\t{"""
-    if hook in d9:
-        d9 = d9.replace(hook, replacement, 1)
-        open(dev9_path, "w", encoding="utf-8").write(d9)
-        print("Patched DEV9.cpp to keep Ethernet enabled unless toggled off")
+\telse
+\t{
+\t\tEmuConfig.DEV9.EthEnable = true;
+\t\tEmuConfig.DEV9.EthApi = Pcsx2Config::DEV9Options::NetApi::Sockets;
+\t\tEmuConfig.DEV9.EthDevice = "wlan0";
+\t\tConsole.WriteLn("[DEV9-Override] Ethernet enabled (Sockets / wlan0).");
+\t}
+
+"""
+assert hook in d9, "DEV9.cpp hook not found"
+open(dev9_path, "w", encoding="utf-8").write(d9.replace(hook, override + hook, 1))
+print("Patched DEV9.cpp with Ethernet toggle override")
+
 manifest_path = "src/platforms/android/app/src/main/AndroidManifest.xml"
 m = open(manifest_path, encoding="utf-8").read()
 m = re.sub(
