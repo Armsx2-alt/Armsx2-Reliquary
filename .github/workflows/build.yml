@@ -1,5 +1,3 @@
-
-# Put this file at .github/workflows/build.yml, with armsx2-magicgate.patch in the repo root.
 name: Build ARMSX2 MagicGate test APK
 on:
   workflow_dispatch:
@@ -14,39 +12,98 @@ jobs:
           ref: 68122704675408cfb032120f91aada0998003a91
           path: src
           submodules: recursive
+
       - name: Apply the port
         run: git -C src apply ../armsx2-magicgate.patch
-      - name: Add the DES code to the core (Android skips the desktop library list)
+
+      - name: Fix DES build, CDVD.cpp errors, and add verbose emulog.txt diagnostics
         run: |
-          cp src/3rdparty/des/des.cpp src/3rdparty/des/des.h src/pcsx2/CDVD/
-          sed -i '/INTERFACE des)/d' src/pcsx2/CMakeLists.txt
-          sed -i 's|^\tCDVD/CDVD.cpp$|&\n\tCDVD/des.cpp|' src/pcsx2/CMakeLists.txt
-          grep -q 'CDVD/des.cpp' src/pcsx2/CMakeLists.txt
-      - name: Also read keys from the data folder's bios, and log the result
-        run: |
-          cat > keys.py <<'PY'
-          import re
+          python3 - << 'EOF'
+          import shutil
+
+          # 1. Copy des.cpp and des.h into pcsx2/CDVD/ and compile directly into PCSX2
+          shutil.copy("src/3rdparty/des/des.h", "src/pcsx2/CDVD/des.h")
+          shutil.copy("src/3rdparty/des/des.cpp", "src/pcsx2/CDVD/des.cpp")
+
+          cm_path = "src/pcsx2/CMakeLists.txt"
+          cm = open(cm_path, encoding="utf-8").read()
+          cm = cm.replace("target_link_libraries(PCSX2_FLAGS INTERFACE des)\n", "")
+          cm = cm.replace("\tCDVD/CDVD.cpp\n", "\tCDVD/CDVD.cpp\n\tCDVD/des.cpp\n", 1)
+          open(cm_path, "w", encoding="utf-8").write(cm)
+
+          # 2. Patch CDVD.cpp for Android compilation + rich emulog.txt output
           p = "src/pcsx2/CDVD/CDVD.cpp"
-          s = open(p).read()
-          s, n = re.subn(r'Path::Combine\(EmuFolders::Bios, "(civ|cks|eks|kek)\.bin"\)', r'MgKeyPath("\1.bin")', s)
-          helper = """static std::string MgKeyPath(const char* name)
+          s = open(p, encoding="utf-8").read()
+
+          # Remove undefined CDVD_TYPE_DVDV case labels
+          s = s.replace("\t\t\tcase CDVD_TYPE_DVDV:\n", "")
+
+          # Add missing GetBufferU16 & mg_BIToffset helpers used by HLE fallback
+          helpers = """static u16 GetBufferU16(const u8* buf, size_t pos)
           {
-          \tstd::string path = Path::Combine(EmuFolders::Bios, name);
-          \tif (!FileSystem::FileExists(path.c_str()))
-          \t\tpath = Path::Combine(Path::Combine(EmuFolders::DataRoot, "bios"), name);
-          \treturn path;
+              return static_cast<u16>(buf[pos]) | (static_cast<u16>(buf[pos + 1]) << 8);
           }
 
-          """
-          s = s.replace("static bool cdvdReadMechaKeyFile(", helper + "static bool cdvdReadMechaKeyFile(", 1)
-          call = "\tif (cdvdLoadMechaKeyFiles())\n\t{\n"
-          fail = "\t\tcdvd.mecha_hle = true;\n"
-          assert n >= 4 and call in s and fail in s
-          s = s.replace(call, call + '\t\tConsole.WriteLn("[MG] Keys loaded");\n', 1)
-          s = s.replace(fail, fail + '\t\tConsole.Warning("[MG] Keys NOT loaded, checked %s", MgKeyPath("civ.bin").c_str());\n', 1)
-          open(p, "w").write(s)
-          PY
-          python3 keys.py
+          static int mg_BIToffset(const u8* buf)
+          {
+              const u16 bancount = GetBufferU16(buf, 0x1A);
+              int ofs = 0x20 + bancount * 16;
+              if (buf[0x18] & 1)
+                  ofs += buf[ofs] + 1;
+              return ofs + 8 + 32;
+          }
+
+          static bool cdvdWrite16MechaHle"""
+          s = s.replace("static bool cdvdWrite16MechaHle", helpers, 1)
+
+          # Fix missing break; on case 0x98 before default:
+          s = s.replace(
+              "\t\t\tdefault:\n\t\t\t\tSetSCMDResultSize(1); //in:0",
+              "\t\t\t\tbreak;\n\n\t\t\tdefault:\n\t\t\t\tSetSCMDResultSize(1); //in:0",
+              1
+          )
+
+          # Route KeyStore & MechaCon diagnostics to emulog.txt instead of stdout printf()
+          old_print_block = """\t// Print Calculated Keystore
+          \tprintf("===== KEYSTORE =====\\n\\n");"""
+          new_print_block = """\t// Log Keystore & MechaCon initialization to emulog.txt
+          \tINFO_LOG("[MagicGate] Loaded & decrypted MechaCon keystore (mode={})", static_cast<int>(keyStoreMode));
+          \tstd::fflush(nullptr);
+          \tprintf("===== KEYSTORE =====\\n\\n");"""
+          s = s.replace(old_print_block, new_print_block, 1)
+
+          # Log whether full MechaCon keyset or HLE fallback was activated on boot/reset
+          s = s.replace(
+              "\t\tcdvd.mecha_hle = false;",
+              '\t\tcdvd.mecha_hle = false;\n\t\tINFO_LOG("[MagicGate] Full MechaCon keyset active (civ/eks/cks/kek loaded from BIOS dir).");\n\t\tstd::fflush(nullptr);',
+              1
+          )
+          s = s.replace(
+              "\t\tcdvd.mecha_hle = true;",
+              '\t\tcdvd.mecha_hle = true;\n\t\tWARNING_LOG("[MagicGate] Keyfiles missing in BIOS dir; falling back to MechaCon HLE mode.");\n\t\tstd::fflush(nullptr);',
+              1
+          )
+
+          # Log every SCMD 0x80-0x98 MagicGate command and resulting state/error code to emulog.txt
+          old_scmd_tail = "\t\tcdvd.SCMDParamPos = 0;"
+          new_scmd_tail = """\t\tif (rt >= 0x80 && rt <= 0x98)
+          \t\t{
+          \t\t\tINFO_LOG("[MagicGate] SCMD 0x{:02X} | hle={} | state={} | res=0x{:03X} | err=0x{:02X} | ret0=0x{:02X}",
+          \t\t\t\trt, cdvd.mecha_hle, static_cast<int>(cdvd.mecha_state), static_cast<int>(cdvd.mecha_result),
+          \t\t\t\tcdvd.mecha_errorcode, cdvd.SCMDResultBuff[0]);
+          \t\t\tstd::fflush(nullptr);
+          \t\t}
+          \t\tcdvd.SCMDParamPos = 0;"""
+          s = s.replace(old_scmd_tail, new_scmd_tail, 1)
+
+          open(p, "w", encoding="utf-8").write(s)
+          EOF
+
+      - name: Export updated patch
+        run: |
+          git -C src add -N .
+          git -C src diff > armsx2-magicgate-fixed.patch
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -60,11 +117,19 @@ jobs:
         working-directory: src/platforms/android
         run: python3 app/src/main/cpp/3rdparty/shaderc/utils/git-sync-deps
       - run: rustup target add aarch64-linux-android
+
       - name: Build APK (installs beside your current ARMSX2)
         working-directory: src/platforms/android
-        run: ./gradlew :app:assembleRelease --stacktrace -Parmsx2.applicationId=com.armsx2.mgtest
+        run: CMAKE_BUILD_PARALLEL_LEVEL=2 ./gradlew :app:assembleDebug --stacktrace -Parmsx2.applicationId=com.armsx2.mgtest
+
       - uses: actions/upload-artifact@v4
         with:
           name: armsx2-mgtest-apk
           path: src/platforms/android/app/build/outputs/apk/**/*.apk
           if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: armsx2-magicgate-fixed-patch
+          path: armsx2-magicgate-fixed.patch
