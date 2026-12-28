@@ -42,25 +42,92 @@ open(p, "w", encoding="utf-8").write(s)
 # Prevent Android UI bridge from resetting DEV9 Ethernet off at launch; honor toggle file
 dev9_path = "src/pcsx2/DEV9/DEV9.cpp"
 d9 = open(dev9_path, encoding="utf-8").read()
-hook = "\tif (EmuConfig.DEV9.EthEnable)\n\t\tInitNet();"
-override = """\t// The ETH button's flag file overrides the saved setting at boot.
-\tif (FILE* f_off = std::fopen("/storage/emulated/0/Android/ArmReliquary/dev9_eth_disabled.flag", "rb"))
-\t{
-\t\tstd::fclose(f_off);
-\t\tEmuConfig.DEV9.EthEnable = false;
-\t\tConsole.WriteLn("[DEV9-Override] Ethernet disabled via toggle.");
-\t}
-\telse
-\t{
-\t\tEmuConfig.DEV9.EthEnable = true;
-\t\tEmuConfig.DEV9.EthApi = Pcsx2Config::DEV9Options::NetApi::Sockets;
-\t\tEmuConfig.DEV9.EthDevice = "wlan0";
-\t\tConsole.WriteLn("[DEV9-Override] Ethernet enabled (Sockets / wlan0).");
-\t}
+helper = r"""// DEV9 has its own ini, which wins over the app's settings at boot and on every settings reload.
+static const char* const DEV9_INI = "/storage/emulated/0/Android/ArmReliquary/dev9.ini";
+
+static void ApplyDev9Ini()
+{
+	if (!FileSystem::FileExists(DEV9_INI))
+	{
+		FileSystem::WriteStringToFile(DEV9_INI,
+			"; Read at boot. These override the app's network and HDD settings.\n"
+			"EthEnable=true\n"
+			"EthDevice=wlan0\n"
+			"; Internal, Auto or Manual. Manual uses the address below it.\n"
+			"DNS1Mode=Internal\n"
+			"DNS1=0.0.0.0\n"
+			"DNS2Mode=Internal\n"
+			"DNS2=0.0.0.0\n"
+			"; Remove the ; to override the app's HDD settings.\n"
+			";HddEnable=true\n"
+			";HddFile=/storage/emulated/0/Android/ArmReliquary/hostfs/playonline.raw\n");
+	}
+
+	// Ethernet defaults apply even if the file can't be read or a line is missing.
+	auto& cfg = EmuConfig.DEV9;
+	cfg.EthEnable = true;
+	cfg.EthApi = Pcsx2Config::DEV9Options::NetApi::Sockets;
+	cfg.EthDevice = "wlan0";
+	cfg.ModeDNS1 = cfg.ModeDNS2 = Pcsx2Config::DEV9Options::DnsMode::Internal;
+
+	const std::optional<std::string> text = FileSystem::ReadFileToString(DEV9_INI);
+	if (!text.has_value())
+	{
+		Console.Error("[DEV9-ini] Can't read %s, using defaults.", DEV9_INI);
+		return;
+	}
+
+	for (const std::string_view line : StringUtil::SplitString(text.value(), '\n', true))
+	{
+		std::string_view key, value;
+		if (line.empty() || line.front() == ';' || !StringUtil::ParseAssignmentString(line, &key, &value) || value.empty())
+			continue;
+
+		const auto mode = [&value]() {
+			if (value == "Manual")
+				return Pcsx2Config::DEV9Options::DnsMode::Manual;
+			if (value == "Auto")
+				return Pcsx2Config::DEV9Options::DnsMode::Auto;
+			return Pcsx2Config::DEV9Options::DnsMode::Internal;
+		};
+		const auto address = [&value](u8* out) {
+			unsigned int b[4];
+			if (std::sscanf(std::string(value).c_str(), "%u.%u.%u.%u", &b[0], &b[1], &b[2], &b[3]) == 4)
+				for (int i = 0; i < 4; i++)
+					out[i] = static_cast<u8>(b[i]);
+		};
+
+		if (key == "EthEnable")
+			cfg.EthEnable = (value == "true");
+		else if (key == "EthDevice")
+			cfg.EthDevice = value;
+		else if (key == "DNS1Mode")
+			cfg.ModeDNS1 = mode();
+		else if (key == "DNS2Mode")
+			cfg.ModeDNS2 = mode();
+		else if (key == "DNS1")
+			address(cfg.DNS1);
+		else if (key == "DNS2")
+			address(cfg.DNS2);
+		else if (key == "HddEnable")
+			cfg.HddEnable = (value == "true");
+		else if (key == "HddFile")
+			cfg.HddFile = value;
+	}
+	Console.WriteLn("[DEV9-ini] Eth=%d device=%s HDD=%d file=%s", cfg.EthEnable ? 1 : 0, cfg.EthDevice.c_str(),
+		cfg.HddEnable ? 1 : 0, cfg.HddFile.c_str());
+}
 
 """
-assert hook in d9, "DEV9.cpp hook not found"
-open(dev9_path, "w", encoding="utf-8").write(d9.replace(hook, override + hook, 1))
+def once(text, old, new):
+    assert old in text, "DEV9.cpp hook not found: " + old
+    return text.replace(old, new, 1)
+
+d9 = once(d9, 'DevCon.WriteLn("DEV9: DEV9open");', 'DevCon.WriteLn("DEV9: DEV9open");\n\tApplyDev9Ini();')
+d9 = once(d9, "\t//Eth\n\tReconfigureLiveNet(old_config);", "\tApplyDev9Ini();\n\n\t//Eth\n\tReconfigureLiveNet(old_config);")
+first = d9.index("s32 DEV9open()")
+d9 = d9[:first] + helper + d9[first:]
+open(dev9_path, "w", encoding="utf-8").write(d9)
 print("Patched DEV9.cpp with Ethernet toggle override")
 
 manifest_path = "src/platforms/android/app/src/main/AndroidManifest.xml"
@@ -135,13 +202,14 @@ for fpath in all_kt:
     private fun ensureDev9ToggleButton() {
         if (dev9ToggleBtn != null) return
         val root = findViewById<android.view.ViewGroup>(android.R.id.content) ?: return
-        val flagFile = java.io.File("/storage/emulated/0/Android/ArmReliquary/dev9_eth_disabled.flag")
+        val ini = java.io.File("/storage/emulated/0/Android/ArmReliquary/dev9.ini")
+        fun ethOn(): Boolean = !ini.exists() || ini.readLines().none { it.trim() == "EthEnable=false" }
         val btn = android.widget.TextView(this).apply {
             textSize = 10f
             typeface = android.graphics.Typeface.MONOSPACE
             setPadding(16, 8, 16, 8)
             fun refresh() {
-                val enabled = !flagFile.exists()
+                val enabled = ethOn()
                 text = if (enabled) "ETH: ON" else "ETH: OFF"
                 setTextColor(if (enabled) 0xFF4AF626.toInt() else 0xFFFF5555.toInt())
                 setBackgroundColor(0x990B0E14.toInt())
@@ -149,8 +217,13 @@ for fpath in all_kt:
             refresh()
             setOnClickListener {
                 try {
-                    flagFile.parentFile?.mkdirs()
-                    if (flagFile.exists()) flagFile.delete() else flagFile.writeText("0")
+                    ini.parentFile?.mkdirs()
+                    val line = "EthEnable=" + !ethOn()
+                    val lines = if (ini.exists()) ini.readLines() else emptyList()
+                    val out = if (lines.any { it.startsWith("EthEnable=") })
+                        lines.map { if (it.startsWith("EthEnable=")) line else it }
+                    else lines + line
+                    ini.writeText(out.joinToString("\n", postfix = "\n"))
                     refresh()
                     android.widget.Toast.makeText(context, "DEV9 " + text + " (applies on next boot/reset)", android.widget.Toast.LENGTH_SHORT).show()
                 } catch (_: Exception) {}
