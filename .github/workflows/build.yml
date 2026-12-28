@@ -63,4 +63,7 @@ jobs:
         with:
           name: armsx2-magicgate-fixed-patch
           path: armsx2-magicgate-fixed.patch
+      - name: Apply DEV9 live Ethernet hot-toggle & crash fix
+        run: python3 patch_eth_hot_toggle.py
+
 
