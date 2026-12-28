@@ -188,7 +188,7 @@ for fpath in glob.glob("src/platforms/android/app/src/main/java/**/*.kt", recurs
 
     code = re.sub(
         r'    private fun ensureDev9ToggleButton\(\) \{.*?\n    \}',
-        new_drawer,
+        lambda _match: new_drawer,
         code,
         count=1,
         flags=re.DOTALL
