@@ -59,7 +59,7 @@ if os.path.exists(dev9_path):
 manifest_path = "src/platforms/android/app/src/main/AndroidManifest.xml"
 m = open(manifest_path, encoding="utf-8").read()
 m = re.sub(
-    r'<activity\b(?![^>]*supportsPictureInPicture)',
+    r'<activity(?![-\w])(?![^>]*supportsPictureInPicture)',
     r'<activity android:supportsPictureInPicture="true" ',
     m
 )
@@ -76,11 +76,12 @@ for fpath in all_kt:
         print(f"Guarded NativeApp.pause() in {fpath}")
 
 for fpath in all_kt:
-    if not (fpath.endswith("MainActivity.kt") or fpath.endswith("EmulationActivity.kt")):
+    if os.path.basename(fpath) != "Main.kt":
         continue
     code = open(fpath, encoding="utf-8").read()
     if "enterPictureInPictureMode" in code:
         continue
+    code = code.replace("class Main : MainActivityRuntime()\n", "class Main : MainActivityRuntime() {\n}\n")
 
     has_on_resume = "fun onResume(" in code
     if has_on_resume:
@@ -158,7 +159,7 @@ for fpath in all_kt:
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
-            try { enterPictureInPictureMode(android.app.PictureInPictureParams.Builder().build()) } catch (_: Exception) {}
+            try { isPipActive = enterPictureInPictureMode(android.app.PictureInPictureParams.Builder().build()) } catch (_: Exception) {}
         }
     }
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: android.content.res.Configuration) {
