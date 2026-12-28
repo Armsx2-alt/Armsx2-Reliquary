@@ -37,6 +37,7 @@ jobs:
               python3 patch_pkt_stats_ui.py
               python3 patch_fix_storage_crash.py
               python3 patch_dev9_tcp_ack.py
+              python3 patch_mc_card_auth.py
 
       - name: Export updated patch
         run: |
