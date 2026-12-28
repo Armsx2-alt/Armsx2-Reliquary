@@ -24,6 +24,7 @@ jobs:
           python3 patch_fix_dev9.py
           python3 patch_dev9_mtu.py
           python3 patch_tools_menu.py
+          python3 patch_mc_magicgate.py
 
 
       - name: Export updated patch
