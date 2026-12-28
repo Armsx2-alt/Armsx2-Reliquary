@@ -1,7 +1,7 @@
 import glob, re
 
 for fpath in glob.glob("src/platforms/android/app/src/main/java/**/*.kt", recursive=True):
-    if not (fpath.endswith("MainActivity.kt") or fpath.endswith("EmulationActivity.kt")):
+    if not fpath.endswith("Main.kt"):
         continue
     code = open(fpath, encoding="utf-8").read()
     if "dev9ToolsContainer" in code or "ensureDev9ToggleButton" not in code:
