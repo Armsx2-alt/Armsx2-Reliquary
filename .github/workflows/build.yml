@@ -31,9 +31,6 @@ jobs:
       - name: Apply DEV9 live Ethernet hot-toggle & crash fix
         run: python3 patch_eth_hot_toggle.py
 
-      - name: Apply DEV9 live Ethernet hot-toggle & crash fix
-        run: python3 patch_eth_hot_toggle.py
-
       - name: Add live TX/RX/DROP packet HUD overlay
         run: python3 patch_pkt_stats_ui.py
 
