@@ -28,6 +28,8 @@ jobs:
           python3 patch_dev9_rxqueue.py
           python3 patch_dev9_sendthread.py
 
+      - name: Apply DEV9 live Ethernet hot-toggle & crash fix
+        run: python3 patch_eth_hot_toggle.py
 
       - name: Export updated patch
         run: |
