@@ -33,12 +33,21 @@ for fpath in glob.glob("src/pcsx2/DEV9/**/*.cpp", recursive=True):
     # Clamp frame size in DEV9send / packet TX if larger than MTU + 14
     if "Sending Packet from base" in code and "LoadAndroidDev9Mtu" not in code:
         code = mtu_helper + "\n" + code
-        code = re.sub(
-            r'(Sending Packet from base[^;]*;)',
-            r'\1\n\t{\n\t\tconst int max_frame = LoadAndroidDev9Mtu() + 14;\n\t\tif (size > max_frame) { INFO_LOG("[DEV9-MTU] Clamping TX frame {} -> {}", size, max_frame); size = max_frame; }\n\t}',
-            code,
-            count=1
-        )
+        old = '''\t\t\tDevCon.WriteLn("DEV9: Sending Packet from base %x, size %d", base, pbd->length);
+
+\t\t\tpk.size = pbd->length;'''
+        new = '''\t\t\tDevCon.WriteLn("DEV9: Sending Packet from base %x, size %d", base, pbd->length);
+\t\t\tconst int max_frame = LoadAndroidDev9Mtu() + 14;
+\t\t\tif (pbd->length > max_frame)
+\t\t\t{
+\t\t\t\tINFO_LOG("[DEV9-MTU] Clamping TX frame {} -> {}", pbd->length, max_frame);
+\t\t\t\tpbd->length = max_frame;
+\t\t\t}
+
+\t\t\tpk.size = pbd->length;'''
+        if code.count(old) != 1:
+            raise SystemExit(f"{fpath}: expected exactly one DEV9 TX frame size assignment")
+        code = code.replace(old, new)
 
     if code != orig:
         open(fpath, "w", encoding="utf-8").write(code)
