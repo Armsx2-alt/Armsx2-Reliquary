@@ -22,6 +22,7 @@ jobs:
           python3 patch_usb.py
           python3 patch_fix_pip.py
           python3 patch_fix_dev9.py
+          python3 patch_dev9_mtu.py
 
 
       - name: Export updated patch
