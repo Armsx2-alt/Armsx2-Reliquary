@@ -23,6 +23,7 @@ jobs:
           python3 patch_fix_pip.py
           python3 patch_fix_dev9.py
           python3 patch_dev9_mtu.py
+          python3 patch_tools_menu.py
 
 
       - name: Export updated patch
