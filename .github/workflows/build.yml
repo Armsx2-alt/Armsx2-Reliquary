@@ -16,11 +16,11 @@ jobs:
       - name: Apply MagicGate port
         run: git -C src apply ../armsx2-magicgate.patch
 
-      - name: Patch CDVD, emulog.txt, and Android PiP Console
+      - name: Patch CDVD, emulog.txt, USB, and Android PiP Console
         run: |
           python3 patch_armsx2.py
           python3 patch_usb.py
-
+          python3 patch_fix_pip.py
 
       - name: Export updated patch
         run: |
@@ -56,3 +56,4 @@ jobs:
         with:
           name: armsx2-magicgate-fixed-patch
           path: armsx2-magicgate-fixed.patch
+
