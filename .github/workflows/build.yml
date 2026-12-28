@@ -33,7 +33,9 @@ jobs:
         run: python3 patch_eth_hot_toggle.py
 
       - name: Add live TX/RX/DROP packet HUD overlay
-        run: python3 patch_pkt_stats_ui.py
+        run: |
+              python3 patch_pkt_stats_ui.py
+              python3 patch_fix_storage_crash.py
 
       - name: Export updated patch
         run: |
