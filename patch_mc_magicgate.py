@@ -1,6 +1,6 @@
 import glob, os, re
 
-# 1. Expose MechaCon CardKey / KEK / CIV state from CDVD.cpp so MemoryCardProtocol can perform MagicGate card auth
+# 1. Expose the active MechaCon session key and challenge IV from CDVD.cpp
 cdvd_cpp = "src/pcsx2/CDVD/CDVD.cpp"
 if os.path.exists(cdvd_cpp):
     c = open(cdvd_cpp, encoding="utf-8").read()
@@ -8,8 +8,8 @@ if os.path.exists(cdvd_cpp):
 extern "C" bool ARMSX2_GetMechaCardKey(u8 outCardKey[16], u8 outCiv[8], bool* outHle)
 {
     if (outHle) *outHle = cdvd.mecha_hle;
-    std::memcpy(outCiv, cdvd.mecha_civ, 8);
-    std::memcpy(outCardKey, cdvd.mecha_cardkey, 16);
+    std::memcpy(outCiv, g_keyStore.ChallengeIV, 8);
+    std::memcpy(outCardKey, cdvd.memcard_key, 16);
     return !cdvd.mecha_hle;
 }
 """
