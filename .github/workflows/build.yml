@@ -38,13 +38,8 @@ jobs:
           # Remove undefined CDVD_TYPE_DVDV case labels
           s = s.replace("\t\t\tcase CDVD_TYPE_DVDV:\n", "")
 
-          # Add missing GetBufferU16 & mg_BIToffset helpers used by HLE fallback
-          helpers = """static u16 GetBufferU16(const u8* buf, size_t pos)
-          {
-              return static_cast<u16>(buf[pos]) | (static_cast<u16>(buf[pos + 1]) << 8);
-          }
-
-          static int mg_BIToffset(const u8* buf)
+          # Add missing mg_BIToffset helper (GetBufferU16 already exists in common/BitUtils.h)
+          helpers = """static int mg_BIToffset(const u8* buf)
           {
               const u16 bancount = GetBufferU16(buf, 0x1A);
               int ofs = 0x20 + bancount * 16;
