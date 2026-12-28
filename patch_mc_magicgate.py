@@ -27,6 +27,10 @@ for mc_path in mc_files:
 
     mc_helper = r"""
 #include "CDVD/des.h"
+#include "common/Console.h"
+#include <cstdio>
+#include <cstring>
+
 extern "C" bool ARMSX2_GetMechaCardKey(u8 outCardKey[16], u8 outCiv[8], bool* outHle);
 
 static void LoadAndroidMcId(int slot, u8 outId[8])
@@ -78,8 +82,9 @@ static void HandleMagicGateCardAuth(int slot, u8 subcmd, const u8* inBuf, u8* ou
         else if (hasFullKeys && inBuf)
         {
             // Encrypt/derive 8-byte challenge-response block with MechaCon card key via DES
-            desInit(cardKey, 1);
-            desEncrypt(const_cast<u8*>(inBuf), outBuf);
+            DesContext desContext;
+            desInit(&desContext, cardKey, 8);
+            desEncryptBlock(&desContext, inBuf, outBuf);
         }
     }
 }
