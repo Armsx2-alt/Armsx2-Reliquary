@@ -60,7 +60,7 @@ manifest_path = "src/platforms/android/app/src/main/AndroidManifest.xml"
 m = open(manifest_path, encoding="utf-8").read()
 m = re.sub(
     r'<activity\b(?![^>]*supportsPictureInPicture)',
-    r'<activity android:supportsPictureInPicture="true"',
+    r'<activity android:supportsPictureInPicture="true" ',
     m
 )
 open(manifest_path, "w", encoding="utf-8").write(m)
@@ -70,10 +70,7 @@ for fpath in all_kt:
     txt = open(fpath, encoding="utf-8").read()
     orig = txt
     if "NativeApp.pause()" in txt and "isInPictureInPictureMode" not in txt:
-        if "activity." in txt:
-            txt = txt.replace("NativeApp.pause()", "if (!activity.isInPictureInPictureMode) { NativeApp.pause() }")
-        else:
-            txt = txt.replace("NativeApp.pause()", "if (!isInPictureInPictureMode) { NativeApp.pause() }")
+        txt = txt.replace("NativeApp.pause()", "if (!isInPictureInPictureMode) { NativeApp.pause() }")
     if txt != orig:
         open(fpath, "w", encoding="utf-8").write(txt)
         print(f"Guarded NativeApp.pause() in {fpath}")
