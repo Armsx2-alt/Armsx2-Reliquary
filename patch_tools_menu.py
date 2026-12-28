@@ -145,7 +145,7 @@ for fpath in glob.glob("src/platforms/android/app/src/main/java/**/*.kt", recurs
             }
         }
 
-        // 4. MTU: 1500 / 1400 / 1360 / 1280
+        // 4. MTU: 1500 / 1400 / 1360 / 1280 / 1100 / 1000
         val mtuFile = java.io.File("/storage/emulated/0/Android/ArmReliquary/dev9_mtu.txt")
         val mtuPresets = listOf(1500, 1400, 1360, 1280)
         fun readMtu(): Int {
