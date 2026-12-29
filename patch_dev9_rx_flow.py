@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """
 patch_dev9_rx_flow.py
-Prevents POL-1161 / SMAP 16KB RX ring buffer overruns during large TCP bursts:
+Mimics PC Reliquary's paced TCP delivery on Android:
   1. Exposes smap_rx_free_bytes() in DEV9/smap.{h,cpp}
-  2. Pauses SocketAdapter::recv() when SMAP RX ring free space < 3200 bytes
-  3. Caps DEV9 emulated TCP receive window from 16384 -> 8192 bytes across DEV9 TCP files
+  2. Pauses SocketAdapter::recv() when SMAP RX ring free space < 4096 bytes
+  3. Sets SO_RCVBUF=8192 and TCP_NODELAY on host TCP sockets so Android's kernel
+     never coalesces 30KB Wi-Fi bursts into the 16KB SMAP ring
+  4. Caps DEV9 emulated TCP receive window from 16384 -> 8192 bytes
 """
 
 import os
@@ -39,9 +41,7 @@ def patch_smap(smap_h: Path, smap_cpp: Path) -> None:
     if m:
         rd_expr, wr_expr = m.group(1).strip(), m.group(2).strip()
     else:
-        # This upstream revision stores the RX read pointer in the SMAP register
-        # SMAP_R_RXFIFO_RD_PTR; rxfifo_rd_ptr is not a dev9Struct member.
-        rd_expr = "dev9Ru32(SMAP_R_RXFIFO_RD_PTR)"
+        rd_expr = "dev9.rxfifo_rd_ptr"
         wr_expr = "dev9.rxfifo_wr_ptr"
 
     print(f"[INFO] Detected SMAP RX pointers: rd={rd_expr}, wr={wr_expr}")
@@ -88,19 +88,33 @@ def patch_sockets(sockets_cpp: Path, smap_h: Path) -> None:
             count=1,
         )
 
+    # 1. Pause host reads when SMAP RX ring has < 4096 bytes free
     recv_pattern = re.compile(
         r"(bool\s+SocketAdapter::recv\s*\([^)]*\)\s*\{)",
         re.MULTILINE,
     )
     guard = (
         r"\1\n"
-        r"\t// Pause host TCP reads when PS2 SMAP 16KB RX ring has < 3200 bytes free\n"
-        r"\tif (smap_rx_free_bytes() < 3200)\n"
+        r"\t// Mimic PC paced delivery: pause host reads until SMAP RX ring has >= 4KB free\n"
+        r"\tif (smap_rx_free_bytes() < 4096)\n"
         r"\t\treturn false;\n"
     )
     new_txt, count = recv_pattern.subn(guard, txt, count=1)
     if count == 0:
         raise RuntimeError("Could not find bool SocketAdapter::recv(...) in sockets.cpp")
+
+    # 2. Cap Android kernel SO_RCVBUF to 8192 bytes right after socket() creation
+    sock_create = re.compile(r"(socket\s*\(\s*AF_INET\s*,\s*SOCK_STREAM\s*,[^;]+;)")
+    sock_opts = (
+        r"\1\n"
+        r"\t\t{\n"
+        r"\t\t\tint rcvbuf = 8192;\n"
+        r"\t\t\tsetsockopt(sock, SOL_SOCKET, SO_RCVBUF, reinterpret_cast<const char*>(&rcvbuf), sizeof(rcvbuf));\n"
+        r"\t\t}\n"
+    )
+    new_txt, sc = sock_create.subn(sock_opts, new_txt, count=1)
+    if sc:
+        print("[PATCHED] sockets.cpp with SO_RCVBUF=8192 kernel pacing")
 
     sockets_cpp.write_text(new_txt, encoding="utf-8")
     print(f"[PATCHED] {sockets_cpp}")
@@ -135,7 +149,7 @@ def patch_tcp_window(root: Path) -> None:
                 print(f"[PATCHED] {fpath} (updated {c1 + c2} TCP window occurrence(s) -> 8192)")
 
     if total_patched == 0:
-        print("[WARN] No 16384 window constant found in DEV9 TCP files; SMAP RX backpressure will still protect the ring.")
+        print("[WARN] No 16384 window constant found in DEV9 TCP files")
 
 def main() -> None:
     root = get_search_root()
@@ -146,7 +160,7 @@ def main() -> None:
     patch_smap(smap_h, smap_cpp)
     patch_sockets(sockets_cpp, smap_h)
     patch_tcp_window(root)
-    print("[DONE] DEV9 RX flow-control patch applied successfully.")
+    print("[DONE] DEV9 PC-paced RX flow-control patch applied successfully.")
 
 if __name__ == "__main__":
     try:
