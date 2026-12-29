@@ -73,6 +73,7 @@ jobs:
         run: CMAKE_BUILD_PARALLEL_LEVEL=2 ./gradlew :app:assembleDebug --stacktrace -Parmsx2.applicationId=com.futuremark.dmandroid.application
 
 
+
       - uses: actions/upload-artifact@v4
         with:
           name: armsx2-mgtest-apk
