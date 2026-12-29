@@ -64,3 +64,12 @@ patch(O, old, old + "\t\t" + note("destPort", "emulator sent RST to PS2") + "\n"
 # Server closes
 old = "\t\t\t\tif (recived == 0)\n\t\t\t\t{\n"
 patch(I, old, old + "\t\t\t\t\t" + note("destPort", "server closed its side") + "\n")
+
+# Destination IP of every 53001 open
+patch(O, note("destPort", "PS2 sent SYN (open)"), 'if (destPort == 53001) Console.WriteLn("[P53001] ps2port=%d PS2 sent SYN (open) to %d.%d.%d.%d", static_cast<int>(srcPort), destIP.bytes[0], destIP.bytes[1], destIP.bytes[2], destIP.bytes[3]);')
+
+# Handshake: SYN-ACK delivered to the stack, then PS2's ACK
+old = "\t\t\tstate = TCP_State::SentSYN_ACK;\n"
+patch(I, old, old + "\t\t\t" + note("destPort", "server connected, sending SYN-ACK to PS2") + "\n")
+old = "\t\t// Next packet will be data\n\t\tstate = TCP_State::Connected;\n"
+patch(O, old, old + "\t\t" + note("destPort", "PS2 ACKed, handshake complete") + "\n")
