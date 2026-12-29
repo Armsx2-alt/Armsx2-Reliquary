@@ -41,6 +41,7 @@ jobs:
               python3 patch_dev9_vhd.py
               python3 patch_log_and_trace.py
               python3 patch_dev9_tcp_retransmit.py
+              python3 patch_reliquary_tools.py
 
       - name: Export updated patch
         run: |
