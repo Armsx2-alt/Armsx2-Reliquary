@@ -33,11 +33,19 @@ def find_app_gradle() -> Path:
 def patch_gradle(gradle_path: Path) -> None:
     txt = gradle_path.read_text(encoding="utf-8")
 
-    # Replace applicationId "..." or applicationId = "..."
-    pattern = re.compile(r'(applicationId\s*=?\s*["\'])([^"\']+)(["\'])')
+    # Replace only a direct applicationId assignment. Anchoring to the line start
+    # avoids matching property keys such as providers.gradleProperty("...applicationId").
+    pattern = re.compile(
+        r'^(\s*applicationId(?:\s*=\s*|\s+)["\'])([^"\']+)(["\'])',
+        flags=re.MULTILINE,
+    )
     match = pattern.search(txt)
     if not match:
-        raise RuntimeError(f"Could not find applicationId in {gradle_path}")
+        print(
+            f"[INFO] {gradle_path} uses an indirect or CLI-provided applicationId; "
+            "no Gradle source rewrite needed"
+        )
+        return
 
     current_pkg = match.group(2)
     if current_pkg == BENCHMARK_PKG:
