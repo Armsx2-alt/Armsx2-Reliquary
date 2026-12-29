@@ -30,7 +30,8 @@ jobs:
           python3 patch_usb_hostfs.py
 
       - name: Apply DEV9 live Ethernet hot-toggle & crash fix
-        run: python3 patch_eth_hot_toggle.py
+        run: |
+              python3 patch_eth_hot_toggle.py
 
       - name: Add live TX/RX/DROP packet HUD overlay
         run: |
@@ -42,6 +43,11 @@ jobs:
               python3 patch_log_and_trace.py
               python3 patch_dev9_tcp_retransmit.py
               python3 patch_reliquary_tools.py
+        
+      - name: Patch DEV9 SMAP RX backpressure and TCP window
+        run: | 
+              python3 patch_dev9_rx_flow.py
+
 
       - name: Export updated patch
         run: |
