@@ -44,6 +44,7 @@ jobs:
               python3 patch_dev9_tcp_retransmit.py
               python3 patch_reliquary_tools.py
               python3 patch_wireguard_vpn.py
+              python3 patch_texture_preload_memory_limit.py
         
       - name: Patch DEV9 SMAP RX backpressure and TCP window
         run: | 
