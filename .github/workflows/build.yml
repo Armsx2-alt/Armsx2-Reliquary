@@ -43,6 +43,7 @@ jobs:
               python3 patch_log_and_trace.py
               python3 patch_dev9_tcp_retransmit.py
               python3 patch_reliquary_tools.py
+              python3 patch_wireguard_vpn.py
         
       - name: Patch DEV9 SMAP RX backpressure and TCP window
         run: | 
