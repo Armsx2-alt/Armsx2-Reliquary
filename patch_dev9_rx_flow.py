@@ -34,14 +34,20 @@ def patch_smap(smap_h: Path, smap_cpp: Path) -> None:
         return
 
     m = re.search(
-        r"SMAP DMA READ START:\s*rd_ptr=%d,\s*wr_ptr=%d[^;]*?([a-zA-Z0-9_.>-]*rd_ptr)\s*,\s*([a-zA-Z0-9_.>-]*wr_ptr)",
+        r"SMAP DMA READ START:.*?"
+        r"(dev9(?:Ru32|Rs32)\s*\(\s*SMAP_R_RXFIFO_RD_PTR\s*\)|[^,\n;]*rxfifo_rd_ptr)"
+        r"\s*,\s*"
+        r"(dev9\.rxfifo_wr_ptr|[^,\n;]*rxfifo_wr_ptr)",
         cpp_txt,
         re.DOTALL,
     )
     if m:
         rd_expr, wr_expr = m.group(1).strip(), m.group(2).strip()
+    elif "SMAP_R_RXFIFO_RD_PTR" in cpp_txt and "dev9.rxfifo_wr_ptr" in cpp_txt:
+        rd_expr = "dev9Ru32(SMAP_R_RXFIFO_RD_PTR)"
+        wr_expr = "dev9.rxfifo_wr_ptr"
     else:
-        rd_expr = "dev9.rxfifo_rd_ptr"
+        rd_expr = "dev9Ru32(SMAP_R_RXFIFO_RD_PTR)"
         wr_expr = "dev9.rxfifo_wr_ptr"
 
     print(f"[INFO] Detected SMAP RX pointers: rd={rd_expr}, wr={wr_expr}")
