@@ -39,23 +39,38 @@ object ReliquaryTools {
         var errors = 0
         var last = ""
         var same = 0
+        var paused = false
+        var pausedResends = 0
+        var pausedErrors = 0
+        val pausedStalls = sortedSetOf<String>()
         val found = ArrayDeque<String>()
         fun note(s: String) { found.addLast(s.take(160)); if (found.size > 15) found.removeFirst() }
         f.useLines { lines ->
             for (line in lines) {
+                // A paused game cannot acknowledge anything, so count what happens then separately.
+                if ("(VMManager) Pausing..." in line) { paused = true; same = 0 }
+                if ("(VMManager) Resuming..." in line) { paused = false; same = 0 }
                 val t = trace.find(line)
                 if (t != null) {
                     val key = t.value
                     same = if (key == last) same + 1 else 1
                     last = key
-                    if (same == 3 && t.groupValues[2] != "0") note("STALL port ${t.groupValues[1]}, ${t.groupValues[2]} bytes unacked")
+                    if (same == 3 && t.groupValues[2] != "0") {
+                        if (paused) pausedStalls.add(t.groupValues[1])
+                        else note("STALL port ${t.groupValues[1]}, ${t.groupValues[2]} bytes unacked")
+                    }
                 }
-                if ("[TCP-RETX]" in line) resends++
+                if ("[TCP-RETX]" in line) { if (paused) pausedResends++ else resends++ }
                 if ("Closed Dead TCP Connection" in line) closed++
-                if (bad.containsMatchIn(line)) { errors++; note(line) }
+                if (bad.containsMatchIn(line)) {
+                    if (paused) pausedErrors++ else { errors++; note(line) }
+                }
             }
         }
-        show(a, "Log analyzer", "Resends: $resends\nClosed connections: $closed\nErrors: $errors\n\n" +
+        val duringPause = if (pausedResends == 0 && pausedErrors == 0 && pausedStalls.isEmpty()) "" else
+            "While paused (expected, not counted above):\nResends: $pausedResends\nErrors: $pausedErrors" +
+            (if (pausedStalls.isEmpty()) "" else "\nStalled ports: ${pausedStalls.joinToString()}") + "\n\n"
+        show(a, "Log analyzer", "Resends: $resends\nClosed connections: $closed\nErrors: $errors\n\n" + duringPause +
             found.joinToString("\n\n").ifEmpty { "No stalls or errors found." })
     }
 

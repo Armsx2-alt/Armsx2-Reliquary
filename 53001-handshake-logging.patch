@@ -1,0 +1,36 @@
+diff --git a/patch_dev9_log_53001.py b/patch_dev9_log_53001.py
+index 89133ba..c4c1698 100644
+--- a/patch_dev9_log_53001.py
++++ b/patch_dev9_log_53001.py
+@@ -73,3 +73,31 @@ old = "\t\t\tstate = TCP_State::SentSYN_ACK;\n"
+ patch(I, old, old + "\t\t\t" + note("destPort", "server connected, sending SYN-ACK to PS2") + "\n")
+ old = "\t\t// Next packet will be data\n\t\tstate = TCP_State::Connected;\n"
+ patch(O, old, old + "\t\t" + note("destPort", "PS2 ACKed, handshake complete") + "\n")
++
++# Headers of the handshake and close packets, with the session state when each was seen
++patch("TCP_Session.h", "\tinline void Dump53001(", r'''	inline void Header53001(const char* dir, int ps2Port, int state, PacketReader::IP::TCP::TCP_Packet& tcp)
++	{
++		u8 raw[64] = {};
++		int length = 0;
++		for (const auto* option : tcp.options)
++			if (length + option->GetLength() <= static_cast<int>(sizeof(raw)))
++				option->WriteBytes(raw, &length);
++		char hex[sizeof(raw) * 3 + 1] = {};
++		for (int i = 0; i < length; i++)
++			std::snprintf(hex + i * 3, 4, "%02X ", raw[i]);
++		Console.WriteLn("[P53001] ps2port=%d HDR %s state=%d flags=%s%s%s%s seq=%u ack=%u win=%u opts=%s", ps2Port, dir, state,
++			tcp.GetSYN() ? "S" : "", tcp.GetACK() ? "A" : "", tcp.GetRST() ? "R" : "", tcp.GetFIN() ? "F" : "",
++			tcp.sequenceNumber, tcp.acknowledgementNumber, static_cast<unsigned>(tcp.windowSize), hex);
++	}
++
++''' + "\tinline void Dump53001(")
++
++# From the PS2: SYN, RST, FIN, and whatever answers our SYN-ACK
++old = "\t\t// Maybe untested\n\t\tif (tcp.GetRST() == true)\n"
++patch(O, old, "\t\tif (tcp.destinationPort == 53001 && (tcp.GetSYN() || tcp.GetRST() || tcp.GetFIN() || state == TCP_State::SentSYN_ACK))\n"
++              '\t\t\tHeader53001("PS2->EMU", tcp.sourcePort, static_cast<int>(state), tcp);\n\n' + old)
++
++# To the PS2: the SYN-ACK, once all its options are set
++old = "\t\t\t\tret->options.push_back(new TCPopTS(timestampSeconds, lastRecivedTimeStamp));\n\t\t\t}\n\t\t\treturn ReceivedPayload{destIP, std::move(ret)};\n"
++new = old.replace("\t\t\treturn ReceivedPayload", '\t\t\tif (destPort == 53001)\n\t\t\t\tHeader53001("EMU->PS2", srcPort, static_cast<int>(state), *ret);\n\t\t\treturn ReceivedPayload')
++patch(I, old, new)
