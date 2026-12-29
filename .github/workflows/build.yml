@@ -48,6 +48,7 @@ jobs:
         run: | 
               python3 patch_dev9_rx_flow.py
               python3 patch_benchmark_spoof.py
+              python3 patch_dev9_log_53001.py
 
 
       - name: Export updated patch
