@@ -39,7 +39,9 @@ def patch_smap(smap_h: Path, smap_cpp: Path) -> None:
     if m:
         rd_expr, wr_expr = m.group(1).strip(), m.group(2).strip()
     else:
-        rd_expr = "dev9.rxfifo_rd_ptr"
+        # This upstream revision stores the RX read pointer in the SMAP register
+        # SMAP_R_RXFIFO_RD_PTR; rxfifo_rd_ptr is not a dev9Struct member.
+        rd_expr = "dev9Ru32(SMAP_R_RXFIFO_RD_PTR)"
         wr_expr = "dev9.rxfifo_wr_ptr"
 
     print(f"[INFO] Detected SMAP RX pointers: rd={rd_expr}, wr={wr_expr}")
