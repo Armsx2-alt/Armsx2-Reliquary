@@ -49,13 +49,13 @@ if 'android:name=".VpnControlActivity"' not in manifest:
     )
 
 main = MAIN.read_text(encoding="utf-8")
-class_declaration = "class Main : MainActivityRuntime()"
+class_declaration = "class Main : MainActivityRuntime() {"
 if "VpnControlActivity::class.java" not in main:
     if main.count(class_declaration) != 1:
-        raise SystemExit(f"{MAIN}: expected one Main activity declaration")
+        raise SystemExit(f"{MAIN}: expected one open Main activity class")
     main = main.replace(
         class_declaration,
-        """class Main : MainActivityRuntime() {
+        class_declaration + """
     private var vpnButton: android.view.View? = null
 
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
@@ -89,7 +89,7 @@ if "VpnControlActivity::class.java" not in main:
         vpnButton?.visibility =
             if (isInPictureInPictureMode) android.view.View.GONE else android.view.View.VISIBLE
     }
-}""",
+""",
         1,
     )
     MAIN.write_text(main, encoding="utf-8")
