@@ -1,0 +1,66 @@
+#!/usr/bin/env python3
+"""Log TCP traffic on port 53001: both payloads in hex, and which side closes."""
+from pathlib import Path
+
+D = "src/pcsx2/DEV9/Sessions/TCP_Session/"
+
+def patch(name, old, new):
+    p = Path(D + name)
+    code = p.read_text(encoding="utf-8")
+    if code.count(old) != 1:
+        raise SystemExit(f"{name}: expected exactly one match for {old!r}, found {code.count(old)}")
+    p.write_text(code.replace(old, new), encoding="utf-8")
+
+def note(port, text):
+    return f'if ({port} == 53001) Console.WriteLn("[P53001] ps2port=%d {text}", static_cast<int>(srcPort));'
+
+# Hex dump helper
+patch("TCP_Session.h", "namespace Sessions\n{\n", r'''#include <algorithm>
+#include <cstdio>
+#include "common/Console.h"
+
+namespace Sessions
+{
+	inline void Dump53001(const char* dir, int ps2Port, const u8* data, int len)
+	{
+		Console.WriteLn("[P53001] ps2port=%d %s len=%d", ps2Port, dir, len);
+		for (int i = 0; i < std::min(len, 512); i += 16)
+		{
+			char line[16 * 3 + 1] = {};
+			for (int j = 0; j < 16 && i + j < len; j++)
+				std::snprintf(line + j * 3, 4, "%02X ", data[i + j]);
+			Console.WriteLn("[P53001] ps2port=%d   %04X: %s", ps2Port, i, line);
+		}
+	}
+
+''')
+
+O, I = "TCP_Session_Out.cpp", "TCP_Session_In.cpp"
+
+# PS2 -> server payload
+old = "\t\t\t\twhile (sent != payload->GetLength())\n"
+patch(O, old, '\t\t\t\tif (destPort == 53001)\n\t\t\t\t\tDump53001("PS2->SRV", srcPort, &payload->data[0], payload->GetLength());\n' + old)
+
+# Server -> PS2 payload
+old = '\t\t\t\tDevCon.WriteLn("DEV9: TCP: [SRV] Sending %d bytes", recived);\n'
+patch(I, old, old + '\t\t\t\tif (destPort == 53001)\n\t\t\t\t\tDump53001("SRV->PS2", srcPort, buffer.get(), recived);\n')
+
+# PS2 opens
+old = "\t\tdestPort = tcp->destinationPort;\n\t\tsrcPort = tcp->sourcePort;\n"
+patch(O, old, old + "\t\t" + note("destPort", "PS2 sent SYN (open)") + "\n")
+
+# PS2 closes (FIN) or resets (RST)
+old = "\t\tif (ValidateEmptyPacket(tcp, false)) // Check if valid packet for FIN\n\t\t\treturn true;\n\n\t\treceivedPS2SeqNumbers.erase(receivedPS2SeqNumbers.begin());\n\t\treceivedPS2SeqNumbers.push_back(expectedSeqNumber);\n\t\texpectedSeqNumber += 1;\n\n\t\tstate = TCP_State::Closing_ClosedByPS2;\n"
+patch(O, old, "\t\t" + note("destPort", "PS2 sent FIN (PS2 closed first)") + "\n" + old)
+old = "bool TCP_Session::CloseByRemoteStage3_4(TCP_Packet* tcp)\n\t{\n"
+patch(O, old, old + "\t\t" + note("destPort", "PS2 sent FIN (after server closed)") + "\n")
+old = "\t\tif (tcp.GetRST() == true)\n\t\t{\n"
+patch(O, old, old + "\t\t\t" + note("destPort", "PS2 sent RST") + "\n")
+
+# Emulator resets the PS2 side
+old = "void TCP_Session::CloseByRemoteRST()\n\t{\n"
+patch(O, old, old + "\t\t" + note("destPort", "emulator sent RST to PS2") + "\n")
+
+# Server closes
+old = "\t\t\t\tif (recived == 0)\n\t\t\t\t{\n"
+patch(I, old, old + "\t\t\t\t\t" + note("destPort", "server closed its side") + "\n")
