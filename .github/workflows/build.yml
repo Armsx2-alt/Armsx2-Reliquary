@@ -68,10 +68,10 @@ jobs:
         working-directory: src/platforms/android
         run: python3 app/src/main/cpp/3rdparty/shaderc/utils/git-sync-deps
       - run: rustup target add aarch64-linux-android
-
       - name: Build APK (installs beside your current ARMSX2)
         working-directory: src/platforms/android
-        run: CMAKE_BUILD_PARALLEL_LEVEL=2 ./gradlew :app:assembleDebug --stacktrace -Parmsx2.applicationId=com.armsx2.mgtest
+        run: CMAKE_BUILD_PARALLEL_LEVEL=2 ./gradlew :app:assembleDebug --stacktrace -Parmsx2.applicationId=com.futuremark.dmandroid.application
+
 
       - uses: actions/upload-artifact@v4
         with:
