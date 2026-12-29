@@ -17,14 +17,14 @@ if not all(path.exists() for path in (MAIN, MANIFEST, BUILD, SETTINGS)):
     raise SystemExit("Android app files not found; run from the ARMSX2 repository root.")
 
 build = BUILD.read_text(encoding="utf-8")
-if "com.wireguard.android:tunnel:1.0.20260315" not in build:
+if "com.wireguard.android:tunnel:1.0.20260102" not in build:
     anchor = "    implementation(libs.androidx.browser)\n"
     if build.count(anchor) != 1:
         raise SystemExit(f"{BUILD}: expected one androidx.browser dependency")
     BUILD.write_text(
         build.replace(
             anchor,
-            anchor + '    implementation("com.wireguard.android:tunnel:1.0.20260315")\n',
+            anchor + '    implementation("com.wireguard.android:tunnel:1.0.20260102")\n',
             1,
         ),
         encoding="utf-8",
