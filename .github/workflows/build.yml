@@ -47,6 +47,7 @@ jobs:
       - name: Patch DEV9 SMAP RX backpressure and TCP window
         run: | 
               python3 patch_dev9_rx_flow.py
+              python3 patch_benchmark_spoof.py
 
 
       - name: Export updated patch
