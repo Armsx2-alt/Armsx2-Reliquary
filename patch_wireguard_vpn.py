@@ -17,14 +17,14 @@ if not all(path.exists() for path in (MAIN, MANIFEST, BUILD, SETTINGS)):
     raise SystemExit("Android app files not found; run from the ARMSX2 repository root.")
 
 build = BUILD.read_text(encoding="utf-8")
-if "com.wireguard.android:tunnel:1.0.20260315" not in build:
+if "com.wireguard.android:tunnel:1.0.20260102" not in build:
     anchor = "    implementation(libs.androidx.browser)\n"
     if build.count(anchor) != 1:
         raise SystemExit(f"{BUILD}: expected one androidx.browser dependency")
     BUILD.write_text(
         build.replace(
             anchor,
-            anchor + '    implementation("com.wireguard.android:tunnel:1.0.20260315")\n',
+            anchor + '    implementation("com.wireguard.android:tunnel:1.0.20260102")\n',
             1,
         ),
         encoding="utf-8",
@@ -49,17 +49,36 @@ if 'android:name=".VpnControlActivity"' not in manifest:
     )
 
 main = MAIN.read_text(encoding="utf-8")
-class_declaration = "class Main : MainActivityRuntime()"
+class_declaration = "class Main : MainActivityRuntime() {"
 if "VpnControlActivity::class.java" not in main:
     if main.count(class_declaration) != 1:
-        raise SystemExit(f"{MAIN}: expected one Main activity declaration")
+        raise SystemExit(f"{MAIN}: expected one open Main activity class")
     main = main.replace(
         class_declaration,
-        """class Main : MainActivityRuntime() {
-    private var vpnButton: android.view.View? = null
-
-    override fun onCreate(savedInstanceState: android.os.Bundle?) {
-        super.onCreate(savedInstanceState)
+        class_declaration + "\n    private var vpnButton: android.view.View? = null",
+        1,
+    )
+    resume_anchor = "        runCatching { ensureDev9ToggleButton() }\n"
+    if main.count(resume_anchor) != 1:
+        raise SystemExit(f"{MAIN}: expected one DEV9 button setup in onResume")
+    main = main.replace(
+        resume_anchor,
+        resume_anchor + "        ensureVpnButton()\n",
+        1,
+    )
+    pip_anchor = "        isPipActive = isInPictureInPictureMode\n"
+    if main.count(pip_anchor) != 1:
+        raise SystemExit(f"{MAIN}: expected one PiP state update")
+    main = main.replace(
+        pip_anchor,
+        pip_anchor
+        + "        vpnButton?.visibility = if (isInPictureInPictureMode) "
+        + "android.view.View.GONE else android.view.View.VISIBLE\n",
+        1,
+    )
+    vpn_button_method = """
+    private fun ensureVpnButton() {
+        if (vpnButton != null) return
         val root = findViewById<android.view.ViewGroup>(android.R.id.content) ?: return
         val button = android.widget.TextView(this).apply {
             text = "VPN"
@@ -80,18 +99,11 @@ if "VpnControlActivity::class.java" not in main:
         root.addView(button, params)
         vpnButton = button
     }
-
-    override fun onPictureInPictureModeChanged(
-        isInPictureInPictureMode: Boolean,
-        newConfig: android.content.res.Configuration
-    ) {
-        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
-        vpnButton?.visibility =
-            if (isInPictureInPictureMode) android.view.View.GONE else android.view.View.VISIBLE
-    }
-}""",
-        1,
-    )
+"""
+    class_end = main.rfind("}")
+    if class_end == -1:
+        raise SystemExit(f"{MAIN}: expected the Main activity class to close")
+    main = main[:class_end] + vpn_button_method + main[class_end:]
     MAIN.write_text(main, encoding="utf-8")
 
 ACTIVITY.write_text(
