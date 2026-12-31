@@ -39,6 +39,7 @@ jobs:
               python3 patch_fix_storage_crash.py
               python3 patch_dev9_tcp_ack.py
               python3 patch_mc_card_auth.py
+              python3 patch_utility_discs.py
               python3 patch_dev9_vhd.py
               python3 patch_log_and_trace.py
               python3 patch_dev9_tcp_retransmit.py
