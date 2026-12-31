@@ -62,6 +62,7 @@ jobs:
               python3 patch_adaptive_timing_and_readback.py
               python3 patch_rebrand_reliquary.py
               python3 patch_droid_startup.py
+              python3 patch_usb_keyboard_pill.py
 
 
       - name: Export updated patch
