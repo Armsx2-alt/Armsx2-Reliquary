@@ -22,10 +22,12 @@ for src_file in list(JAVA.rglob("*.kt")) + list(JAVA.rglob("*.java")):
         code = re.sub(
             r'(\b(?:OWNER|REPO_OWNER|GITHUB_OWNER)\s*=\s*)"ARMSX2"',
             r'\g<1>"Armsx2-alt"',
+            code,
         )
         code = re.sub(
             r'(\b(?:REPO|REPO_NAME|GITHUB_REPO)\s*=\s*)"ARMSX2"',
             r'\g<1>"Armsx2-Reliquary"',
+            code,
         )
 
     if code != orig:
