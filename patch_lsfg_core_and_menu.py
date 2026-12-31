@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
-Integrates fractional LSFG multipliers (x1.25, x1.5, x1.75) into:
-1. ARMSX2 C++ core (float config parsing, clamping, and fractional phase-accumulator pacing)
-2. Android Settings menu (Generated Frames button options + float INI persistence)
+Integrates fractional LSFG multipliers (x1.25, x1.5, x1.75) cleanly using scaled x100 encoding
+in GSConfig.LsfgMultiplier (u8: 125=1.25x, 150=1.50x, 175=1.75x, while 2/3/4 remain 2x/3x/4x)
+and adds x1.25 / x1.5 / x1.75 options to the Android Settings UI.
 """
 import os
 import re
@@ -11,12 +11,10 @@ from pathlib import Path
 cpp_hits = []
 kt_hits = []
 
-# ==============================================================================
-# PART 1: C++ Core LSFG Float Config & Fractional Phase Pacing
-# ==============================================================================
-for root, _, files in os.walk("src"):
+# 1. Patch VKSwapChain.cpp (and any LSFG consumer) to support both legacy (2..4) and x100 (125..400) multipliers
+for root, _, files in os.walk("src/pcsx2"):
     for fname in files:
-        if not fname.endswith((".cpp", ".cc", ".h", ".hpp")):
+        if not fname.endswith((".cpp", ".h", ".hpp")):
             continue
         path = os.path.join(root, fname)
         try:
@@ -25,81 +23,55 @@ for root, _, files in os.walk("src"):
             continue
 
         orig = code
-        if "lsfg" in code.lower():
-            # 1. Widen integer multiplier struct/class members to float
-            code = re.sub(
-                r'\b(int|u8|u32|uint32_t|int32_t)\s+(LSFG\w*Mult\w*|lsfg\w*mult\w*)\s*=\s*2\s*;',
-                r'float \g<2> = 2.0f;',
-                code,
-            )
-            code = re.sub(
-                r'\b(int|u8|u32|uint32_t|int32_t)\s+(LSFG\w*Mult\w*|lsfg\w*mult\w*)\s*;',
-                r'float \g<2>;',
-                code,
-            )
 
-            # 2. Switch INI config getters from GetIntValue to GetFloatValue for LSFG multiplier
-            code = re.sub(
-                r'GetIntValue\(([^,]+,\s*"[^"]*LSFG[^"]*Mult[^"]*"\s*,\s*)2\s*\)',
-                r'GetFloatValue(\g<1>2.0f)',
-                code,
-                flags=re.IGNORECASE,
-            )
+        # Widen clamp bounds on LsfgMultiplier from (val, 2, 4) to support 125..400 as well
+        code = re.sub(
+            r'std::clamp<u8>\(([^,]+LsfgMultiplier[^,]*),\s*2,\s*4\)',
+            r'static_cast<u8>(std::clamp<int>(\g<1>, 2, 250))',
+            code,
+        )
 
-            # 3. Widen clamp bounds from [2, 4] to [1.25f, 4.0f]
-            code = re.sub(
-                r'std::clamp(?:<int>)?\(\s*([^,]+?)\s*,\s*2\s*,\s*4\s*\)',
-                r'std::clamp<float>(static_cast<float>(\g<1>), 1.25f, 4.0f)',
-                code,
-            )
-
-            # 4. Convert integer repeat loop into fractional phase-accumulator interpolation
-            loop_pat = re.compile(
-                r'for\s*\(\s*int\s+(\w+)\s*=\s*1\s*;\s*\1\s*<\s*([a-zA-Z0-9_.>-]*[Mm]ult[a-zA-Z0-9_]*)\s*;\s*\+\+\1\s*\)\s*\{'
-            )
-            if loop_pat.search(code) and "lsfg_phase_acc" not in code:
-                code = loop_pat.sub(
-                    r'''static float lsfg_phase_acc = 0.0f;
-            const float lsfg_mult_f = static_cast<float>(\g<2>);
-            lsfg_phase_acc += std::max(0.0f, lsfg_mult_f - 1.0f);
-            int lsfg_gen_count = 0;
-            while (lsfg_phase_acc >= 1.0f - 1e-4f) {
-                lsfg_phase_acc = std::max(0.0f, lsfg_phase_acc - 1.0f);
-                lsfg_gen_count++;
-            }
-            for (int \g<1> = 1; \g<1> <= lsfg_gen_count; ++\g<1>) {''',
-                    code,
-                    count=1,
-                )
-
-            # 5. Update fractional interpolation timestamp `t`
-            code = re.sub(
-                r'static_cast<float>\((\w+)\)\s*/\s*static_cast<float>\(([a-zA-Z0-9_.>-]*[Mm]ult[a-zA-Z0-9_]*)\)',
-                r'static_cast<float>(\g<1>) / static_cast<float>(lsfg_gen_count + 1)',
-                code,
-            )
+        # Replace `const u32 extra = std::max<u32>(GSConfig.LsfgMultiplier, 2u) - 1u;` in VKSwapChain.cpp
+        # with a fractional phase accumulator when LsfgMultiplier >= 100 (125 = 1.25x, 150 = 1.5x, 175 = 1.75x)
+        target_extra = "const u32 extra = std::max<u32>(GSConfig.LsfgMultiplier, 2u) - 1u;"
+        if target_extra in code and "s_lsfg_frac_phase" not in code:
+            replacement_extra = """static float s_lsfg_frac_phase = 0.0f;
+\t\tu32 extra = 0u;
+\t\tif (GSConfig.LsfgMultiplier >= 100u)
+\t\t{
+\t\t\tconst float mult_f = static_cast<float>(GSConfig.LsfgMultiplier) / 100.0f;
+\t\t\ts_lsfg_frac_phase += std::max(0.0f, mult_f - 1.0f);
+\t\t\twhile (s_lsfg_frac_phase >= 1.0f - 1e-4f)
+\t\t\t{
+\t\t\t\ts_lsfg_frac_phase = std::max(0.0f, s_lsfg_frac_phase - 1.0f);
+\t\t\t\textra++;
+\t\t\t}
+\t\t}
+\t\telse
+\t\t{
+\t\t\textra = std::max<u32>(GSConfig.LsfgMultiplier, 2u) - 1u;
+\t\t}"""
+            code = code.replace(target_extra, replacement_extra, 1)
 
         if code != orig:
             open(path, "w", encoding="utf-8").write(code)
             cpp_hits.append(path)
 
-# ==============================================================================
-# PART 2: Android Settings UI ("Generated Frames" Menu) & JNI Bridge
-# ==============================================================================
+# 2. Patch Android Settings UI ("Generated Frames") to offer 125 (x1.25), 150 (x1.5), 175 (x1.75), 2 (x2), 3 (x3), 4 (x4)
 JAVA = Path("src/platforms/android/app/src/main")
 for kt in JAVA.rglob("*.kt"):
     code = kt.read_text(encoding="utf-8")
     orig = code
 
-    if "Generated Frames" in code or ("lsfg" in code.lower() and ('"x2"' in code or "listOf(2" in code)):
+    if "Generated Frames" in code or ("LsfgMultiplier" in code and ('"x2"' in code or "listOf(2" in code)):
         code = re.sub(
-            r'listOf\(\s*2f?\s*,\s*3f?\s*,\s*4f?\s*\)',
-            'listOf(1.25f, 1.5f, 1.75f, 2f, 3f, 4f)',
+            r'listOf\(\s*2\s*,\s*3\s*,\s*4\s*\)',
+            'listOf(125, 150, 175, 2, 3, 4)',
             code,
         )
         code = re.sub(
             r'"x\$\{(\w+)\}"',
-            r'"x${if (\g<1> % 1f == 0f) \g<1>.toInt().toString() else \g<1>.toString().trimEnd(\'0\').trimEnd(\'.\')}"',
+            r'"x${when (\g<1>) { 125 -> "1.25"; 150 -> "1.5"; 175 -> "1.75"; else -> \g<1>.toString() }}"',
             code,
         )
 
@@ -113,15 +85,3 @@ for p in cpp_hits:
 print(f"[LSFG-Core+Menu] Patched Kotlin files ({len(kt_hits)}):")
 for p in kt_hits:
     print(f"  - {p}")
-
-if not cpp_hits or not kt_hits:
-    print("[LSFG-Core+Menu] DIAGNOSTIC: Printing grep matches for LSFG symbols:")
-    for root, _, files in os.walk("src"):
-        for fname in files:
-            if fname.endswith((".cpp", ".h", ".kt")):
-                p = os.path.join(root, fname)
-                txt = open(p, encoding="utf-8", errors="ignore").read()
-                for line_no, line in enumerate(txt.splitlines(), 1):
-                    if "Generated Frames" in line or "lsfg" in line.lower():
-                        if any(k in line.lower() for k in ("mult", "generated", "x2", "lsfg")):
-                            print(f"    {p}:{line_no}: {line.strip()[:120]}")
