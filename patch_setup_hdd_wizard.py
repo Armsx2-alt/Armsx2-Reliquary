@@ -29,8 +29,8 @@ private fun buildFixedVhdFooter(sizeBytes: Long): ByteArray {
 
     // Standard ATA CHS calculation for VHD geometry
     val totalSectors = (sizeBytes / 512L).coerceAtMost(65535L * 16L * 255L).toInt()
-    val sectorsPerTrack: Int
-    val heads: Int
+    Var sectorsPerTrack: Int
+    Var heads: Int
     var cylinderTimesHeads: Int
     if (totalSectors > 65535 * 16 * 63) {
         sectorsPerTrack = 255
