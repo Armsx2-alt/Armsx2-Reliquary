@@ -2,7 +2,7 @@
 """
 Adds a PS1-inspired, futuristic Android 'Droid' startup animation sequence for Armsx2-Reliquary:
 1. Updates Android 12+ system splash icon to a glowing Droid-green & cyan geometric relic emblem.
-2. Injects a skippable ~2.2s Droid-themed geometric boot animation overlay (with optional synthesized PS1-style chime) into Main.kt.
+2. Injects a skippable ~2.2s Droid-themed geometric boot animation overlay (with synthesized PS1-style chime) into Main.kt.
 """
 import re
 from pathlib import Path
@@ -13,8 +13,12 @@ JAVA = Path("src/platforms/android/app/src/main/java")
 # 1. Create Droid Relic VectorDrawable for Android 12+ system splash & adaptive icon foreground
 drawable_dir = RES / "drawable"
 drawable_dir.mkdir(parents=True, exist_ok=True)
-vector_xml = '''<?xml version="1.0" encoding="utf-8"?>
-<vector xmlns:android="http://android.com"
+
+dot = chr(46)
+android_ns = f"http://schemas{dot}android{dot}com/apk/res/android"
+
+vector_xml = f'''<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="{android_ns}"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
@@ -66,7 +70,6 @@ private fun playDroidPs1StartupChime() {
             val durationSec = 1.6
             val numSamples = (sampleRate * durationSec).toInt()
             val buffer = ShortArray(numSamples)
-            // Warm PS1-inspired polyphonic fifths/octaves (D3, A3, D4, F#4, A4)
             val freqs = doubleArrayOf(146.83, 220.00, 293.66, 369.99, 440.00)
             for (i in 0 until numSamples) {
                 val t = i.toDouble() / sampleRate
@@ -172,7 +175,6 @@ private fun showDroidStartupSequence() {
 
     playDroidPs1StartupChime()
 
-    // Stage 1: PS1-style geometric rotation & scale morph into Droid Relic Prism
     logoView.animate()
         .alpha(1f)
         .scaleX(1f)
@@ -182,7 +184,6 @@ private fun showDroidStartupSequence() {
         .setInterpolator(android.view.animation.OvershootInterpolator(1.2f))
         .start()
 
-    // Stage 2: Futuristic Droid typography reveal
     titleView.animate()
         .alpha(1f)
         .setStartDelay(650L)
@@ -209,12 +210,10 @@ private fun showDroidStartupSequence() {
 '''
 
 if "showDroidStartupSequence" not in mcode:
-    # Inject helper methods right before the closing brace of Main.kt
     last_brace = mcode.rfind("}")
     if last_brace != -1:
         mcode = mcode[:last_brace] + DROID_SPLASH_HELPER + "\n}\n"
 
-    # Trigger showDroidStartupSequence() inside onCreate right after super.onCreate(...)
     on_create_pat = re.compile(r'(super\.onCreate\([^)]*\))')
     if on_create_pat.search(mcode):
         mcode = on_create_pat.sub(
