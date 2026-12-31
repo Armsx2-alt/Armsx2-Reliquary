@@ -36,10 +36,6 @@ new = """\tconst u64 hash_cache_usage = g_texture_cache->GetHashCacheMemoryUsage
 
 \tif (available_memory != 0 && physical_memory != 0)
 \t{
-\t\t// Adaptive RAM-tier safety reserve evaluated live every frame:
-\t\t// - >= 10.5 GiB (12GB+ flagships like S25): 1.25 GiB reserve (~6.75-7.75 GiB cache cap)
-\t\t// - >= 6.5 GiB (8GB devices): 1.75 GiB reserve
-\t\t// - < 6.5 GiB (6GB or less): 2.0 GiB reserve
 \t\tconst u64 free_memory_reserve =
 \t\t\t(physical_memory >= 10752ull * 1024 * 1024) ? (1280ull * 1024 * 1024) :
 \t\t\t(physical_memory >= 6656ull * 1024 * 1024)  ? (1792ull * 1024 * 1024) :
@@ -53,7 +49,6 @@ new = """\tconst u64 hash_cache_usage = g_texture_cache->GetHashCacheMemoryUsage
 \t\t\t\tphysical_memory - free_memory_reserve : 0;
 \t\thash_cache_limit = std::min(available_memory_limit, physical_memory_limit);
 
-\t\t// Auto-recover Full texture preloading once free RAM rebounds (+1.5 GiB hysteresis)
 \t\tif (s_auto_downgraded_preload &&
 \t\t    GSConfig.TexturePreloading == TexturePreloadingLevel::Partial &&
 \t\t    available_memory > (free_memory_reserve + 1536ull * 1024 * 1024))
@@ -62,7 +57,7 @@ new = """\tconst u64 hash_cache_usage = g_texture_cache->GetHashCacheMemoryUsage
 \t\t\ts_auto_downgraded_preload = false;
 \t\t\tHost::AddKeyedOSDMessage("HashCacheRecover",
 \t\t\t\tTRANSLATE_FS("GS", "Available RAM recovered; re-enabling Full texture preloading."),
-\t\t\t\tHost::OSD_QUICK_DURATION);
+\t\t\t\tHost::OSD_INFO_DURATION);
 \t\t}
 \t}
 
