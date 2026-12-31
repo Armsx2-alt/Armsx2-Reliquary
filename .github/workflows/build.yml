@@ -89,7 +89,7 @@ jobs:
         with:
           name: armsx2-magicgate-fixed-patch
           path: armsx2-magicgate-fixed.patch
-                - name: Publish Official Release
+      - name: Publish Official Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}
