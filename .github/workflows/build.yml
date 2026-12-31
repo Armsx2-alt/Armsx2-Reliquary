@@ -50,6 +50,7 @@ jobs:
         run: | 
               python3 patch_benchmark_spoof.py
               python3 patch_dev9_log_53001.py
+              python3 patch_no_background_pause.py
 
 
       - name: Export updated patch
