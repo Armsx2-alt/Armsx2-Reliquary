@@ -2,7 +2,7 @@
 """
 Integrates fractional LSFG multipliers (x1.25, x1.5, x1.75) into:
 1. ARMSX2 C++ core (VKSwapChain.cpp fractional phase accumulator + clamp bounds)
-2. Android Settings menu (LsfgSection chips + preference persistence)
+2. LsfgSection.kt SegmentedRow options & index mapping
 """
 import os
 import re
@@ -11,9 +11,7 @@ from pathlib import Path
 cpp_hits = []
 kt_hits = []
 
-# ==============================================================================
 # PART 1: C++ Core LSFG Scaled Multiplier (125 = 1.25x, 150 = 1.5x, 175 = 1.75x)
-# ==============================================================================
 for root, _, files in os.walk("src/pcsx2"):
     for fname in files:
         if not fname.endswith((".cpp", ".h", ".hpp")):
@@ -25,7 +23,6 @@ for root, _, files in os.walk("src/pcsx2"):
             continue
 
         orig = code
-
         code = re.sub(
             r'std::clamp<u8>\(([^,]+LsfgMultiplier[^,]*),\s*2,\s*4\)',
             r'static_cast<u8>(std::clamp<int>(\g<1>, 2, 250))',
@@ -56,58 +53,44 @@ for root, _, files in os.walk("src/pcsx2"):
             open(path, "w", encoding="utf-8").write(code)
             cpp_hits.append(path)
 
-# ==============================================================================
-# PART 2: Android Settings UI ("LsfgSection" / "lsfgMultiplier")
-# ==============================================================================
-JAVA = Path("src/platforms/android/app/src/main")
-for kt in JAVA.rglob("*.kt"):
-    code = kt.read_text(encoding="utf-8")
+# PART 2: Exact patch for LsfgSection.kt SegmentedRow
+lsfg_kt = Path("src/platforms/android/app/src/main/java/com/armsx2/ui/common/LsfgSection.kt")
+if lsfg_kt.is_file():
+    code = lsfg_kt.read_text(encoding="utf-8")
     orig = code
 
-    if "LsfgSection" in code or "lsfgMultiplier" in code or "LsfgMultiplier" in code:
+    old_block = '''        SegmentedRow(
+            label = str("perf.lsfg.multiplier.label"),
+            options = listOf("x2", "x3", "x4"),
+            selectedIndex = (multiplier - 2).coerceIn(0, 2),
+            description = str("perf.lsfg.multiplier.description"),
+        ) { index -> onChange(enabled, index + 2, path, performance, flowScale, targetRate, fp16) }'''
+
+    new_block = '''        val reliquaryMultValues = listOf(125, 150, 175, 2, 3, 4)
+        SegmentedRow(
+            label = str("perf.lsfg.multiplier.label"),
+            options = listOf("x1.25", "x1.5", "x1.75", "x2", "x3", "x4"),
+            selectedIndex = reliquaryMultValues.indexOf(multiplier).let { if (it >= 0) it else 3 },
+            description = str("perf.lsfg.multiplier.description"),
+        ) { index -> onChange(enabled, reliquaryMultValues.getOrElse(index) { 2 }, path, performance, flowScale, targetRate, fp16) }'''
+
+    if old_block in code:
+        code = code.replace(old_block, new_block, 1)
+    else:
+        # Fallback regex in case indentation uses tabs or slightly different spacing
         code = re.sub(
-            r'\b(listOf|arrayOf)\(\s*2\s*,\s*3\s*,\s*4\s*\)',
-            r'\g<1>(125, 150, 175, 2, 3, 4)',
+            r'options\s*=\s*listOf\("x2",\s*"x3",\s*"x4"\),\s*selectedIndex\s*=\s*\(multiplier\s*-\s*2\)\.coerceIn\(0,\s*2\),\s*description\s*=\s*str\("perf\.lsfg\.multiplier\.description"\),\s*\)\s*\{\s*index\s*->\s*onChange\(enabled,\s*index\s*\+\s*2,',
+            'options = listOf("x1.25", "x1.5", "x1.75", "x2", "x3", "x4"),\n'
+            '            selectedIndex = listOf(125, 150, 175, 2, 3, 4).indexOf(multiplier).let { if (it >= 0) it else 3 },\n'
+            '            description = str("perf.lsfg.multiplier.description"),\n'
+            '        ) { index -> onChange(enabled, listOf(125, 150, 175, 2, 3, 4).getOrElse(index) { 2 },',
             code,
-        )
-        code = re.sub(
-            r'\(\s*2\s*\.\.\s*4\s*\)',
-            'listOf(125, 150, 175, 2, 3, 4)',
-            code,
-        )
-        code = re.sub(
-            r'2\s+to\s+"x2"\s*,\s*3\s+to\s+"x3"\s*,\s*4\s+to\s+"x4"',
-            '125 to "x1.25", 150 to "x1.5", 175 to "x1.75", 2 to "x2", 3 to "x3", 4 to "x4"',
-            code,
-        )
-        code = re.sub(
-            r'"x\$\{(\w+)\}"',
-            r'"x${when (\g<1>) { 125 -> "1.25"; 150 -> "1.5"; 175 -> "1.75"; else -> \g<1>.toString() }}"',
-            code,
-        )
-        code = re.sub(
-            r'\.coerceIn\(\s*2\s*,\s*4\s*\)',
-            '.coerceIn(2, 250)',
-            code,
+            count=1,
         )
 
     if code != orig:
-        kt.write_text(code, encoding="utf-8")
-        kt_hits.append(str(kt))
+        lsfg_kt.write_text(code, encoding="utf-8")
+        kt_hits.append(str(lsfg_kt))
 
-print(f"[LSFG-Core+Menu] Patched C++ files ({len(cpp_hits)}):")
-for p in cpp_hits:
-    print(f"  - {p}")
-print(f"[LSFG-Core+Menu] Patched Kotlin files ({len(kt_hits)}):")
-for p in kt_hits:
-    print(f"  - {p}")
-
-for kt in JAVA.rglob("*.kt"):
-    lines = kt.read_text(encoding="utf-8", errors="ignore").splitlines()
-    for i, line in enumerate(lines):
-        if "fun LsfgSection" in line or '"x2"' in line or "Splash" in line or "monolith" in line.lower():
-            start = max(0, i - 3)
-            end = min(len(lines), i + 18)
-            print(f"[UI-Target] {kt}:{i+1}")
-            for j in range(start, end):
-                print(f"  {j+1}: {lines[j]}")
+print(f"[LSFG-Core+Menu] Patched C++ files ({len(cpp_hits)}): {cpp_hits}")
+print(f"[LSFG-Core+Menu] Patched Kotlin files ({len(kt_hits)}): {kt_hits}")
