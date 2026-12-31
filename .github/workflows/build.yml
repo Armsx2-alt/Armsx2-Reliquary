@@ -57,6 +57,7 @@ jobs:
               python3 patch_no_pause_and_menu_pill.py
               python3 patch_lsfg_core_and_menu.py
               python3 patch_adaptive_hardware_threads.py
+              python3 patch_self_updater.py
 
 
       - name: Export updated patch
