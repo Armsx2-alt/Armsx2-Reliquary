@@ -43,7 +43,9 @@ for kt in ANDROID_DIR.rglob("*.kt"):
             or "/storage/" in line
             or "turnip" in line.lower()
             or "github.com" in line.lower()
+            or "Copyright" in line
         ):
+
             new_lines.append(line)
             continue
 
