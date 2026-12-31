@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 1. Prevents pause calls in C++ and Kotlin from halting emulation when opening settings/menus.
-2. Hides the top-right pause button and adds a MENU pill to DEV9 TOOLS.
+2. Hides the top-right pause button and adds a MENU pill to DEV9 TOOLS without referencing unknown R.id names.
 """
 import os
 import re
@@ -30,10 +30,9 @@ for root, _, files in os.walk("src"):
             print(f"[NoPause] Patched C++ in {path}")
             cpp_patched += 1
 
-# 2. Guard NativeApp.pause() & locate pause button across all Kotlin files
+# 2. Guard NativeApp.pause() across all Kotlin files
 JAVA = Path("src/platforms/android/app/src/main")
 kt_patched = 0
-pause_id = None
 
 for kt in JAVA.rglob("*.kt"):
     code = kt.read_text(encoding="utf-8")
@@ -42,40 +41,58 @@ for kt in JAVA.rglob("*.kt"):
     if "NativeApp.pause()" in code and "/* no-pause */" not in code:
         code = code.replace("NativeApp.pause()", "/* no-pause */ Unit")
 
-    m = re.search(r'(R\.id\.\w*pause\w*)', code, re.IGNORECASE)
-    if m and not pause_id:
-        pause_id = m.group(1)
-        code = re.sub(
-            rf'(findViewById<[^>]+>\({re.escape(pause_id)}\))',
-            r'\1?.apply { visibility = android.view.View.GONE }',
-            code,
-            count=1,
-        )
-
     if code != orig:
         kt.write_text(code, encoding="utf-8")
-        print(f"[NoPause] Patched Kotlin in {kt}")
+        print(f"[NoPause] Guarded NativeApp.pause() in {kt}")
         kt_patched += 1
 
-# 3. Add MENU pill to Main.kt inside DEV9 TOOLS
+# 3. Hide top-right pause button at runtime & wire MENU pill in Main.kt safely
 main = next((JAVA / "java").rglob("Main.kt"))
 mcode = main.read_text(encoding="utf-8")
 anchor = "        itemsBox.addView(hudBtn, itemLp)\n"
 if anchor in mcode and "menuPillBtn" not in mcode:
-    target_id = pause_id if pause_id else "R.id.btn_pause"
-    menu_pill = f'''        itemsBox.addView(hudBtn, itemLp)
+    menu_pill = '''        itemsBox.addView(hudBtn, itemLp)
 
-        val menuPillBtn = makePill().apply {{
+        fun findTopPauseButton(): android.view.View? {
+            val root = window.decorView as? android.view.ViewGroup ?: return null
+            val stack = java.util.ArrayDeque<android.view.View>()
+            stack.add(root)
+            while (stack.isNotEmpty()) {
+                val v = stack.removeFirst()
+                val desc = v.contentDescription?.toString()?.lowercase() ?: ""
+                val idName = try {
+                    if (v.id != android.view.View.NO_ID) resources.getResourceEntryName(v.id).lowercase() else ""
+                } catch (_: Exception) { "" }
+                if (desc.contains("pause") || desc.contains("menu") || idName.contains("pause")) {
+                    return v
+                }
+                if (v is android.view.ViewGroup) {
+                    for (i in 0 until v.childCount) stack.add(v.getChildAt(i))
+                }
+            }
+            return null
+        }
+
+        window.decorView.post {
+            findTopPauseButton()?.visibility = android.view.View.GONE
+        }
+
+        val menuPillBtn = makePill().apply {
             text = "MENU"
             setTextColor(0xFF38BDF8.toInt())
-            setOnClickListener {{
-                findViewById<android.view.View>({target_id})?.performClick()
-            }}
-        }}
+            setOnClickListener {
+                val btn = findTopPauseButton()
+                if (btn != null) {
+                    btn.performClick()
+                } else {
+                    onBackPressedDispatcher.onBackPressed()
+                }
+            }
+        }
         itemsBox.addView(menuPillBtn, itemLp)
 '''
     mcode = mcode.replace(anchor, menu_pill, 1)
     main.write_text(mcode, encoding="utf-8")
-    print(f"[NoPause] Added MENU pill targeting {target_id}")
+    print("[NoPause] Added safe runtime MENU pill and pause-button hider to Main.kt")
 
 print(f"[NoPause] Done (C++ files: {cpp_patched}, Kotlin files: {kt_patched})")
