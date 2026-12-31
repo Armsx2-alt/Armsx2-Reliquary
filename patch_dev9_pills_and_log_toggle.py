@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fixes LOG WINDOW toggle-off behavior and adds CLEAR LOG pill to DEV9 TOOLS."""
+"""Fixes LOG WINDOW toggle-off behavior via deep recursive view search and adds CLEAR LOG pill."""
 import re
 from pathlib import Path
 
@@ -7,7 +7,7 @@ JAVA = Path("src/platforms/android/app/src/main/java")
 main = next(JAVA.rglob("Main.kt"))
 code = main.read_text(encoding="utf-8")
 
-# 1. Fix LOG WINDOW pill so clicking it toggles visibility ON <-> OFF cleanly
+# Remove previous shallow toggle wrapper if present so we replace cleanly
 log_block_pattern = re.compile(
     r'(val\s+logBtn\s*=\s*makePill\(\)\.apply\s*\{)(.*?)(\n\s*\})',
     re.DOTALL,
@@ -15,25 +15,48 @@ log_block_pattern = re.compile(
 
 def fix_log_btn(match):
     head, body, tail = match.group(1), match.group(2), match.group(3)
-    if "reliquary_log_overlay" in body:
-        return match.group(0)
-    orig_click = re.search(r'setOnClickListener\s*\{(.*?)\n\s*\}', body, re.DOTALL)
-    fallback = orig_click.group(1).strip() if orig_click else ""
+    # Extract the original show logic (either inside `else { ... }` from our prior patch or raw `setOnClickListener`)
+    else_match = re.search(r'\}\s*else\s*\{\s*(.*?)\s*text\s*=\s*"LOG WINDOW: ON"', body, re.DOTALL)
+    if else_match:
+        fallback = else_match.group(1).strip()
+    else:
+        orig_click = re.search(r'setOnClickListener\s*\{(.*?)\n\s*\}', body, re.DOTALL)
+        fallback = orig_click.group(1).strip() if orig_click else ""
+
     new_body = re.sub(
         r'setOnClickListener\s*\{.*?\n\s*\}',
         '''setOnClickListener {
-                val root = window.decorView as android.view.ViewGroup
-                var target: android.view.View? = root.findViewWithTag("reliquary_log_overlay")
-                if (target == null) {
-                    for (i in 0 until root.childCount) {
-                        val v = root.getChildAt(i)
-                        if (v is android.widget.ScrollView || (v is android.widget.TextView && v.text.toString().contains("@@"))) {
-                            v.tag = "reliquary_log_overlay"
-                            target = v
-                            break
+                fun findLogContainer(): android.view.View? {
+                    val root = window.decorView as? android.view.ViewGroup ?: return null
+                    root.findViewWithTag<android.view.View>("reliquary_log_overlay")?.let { return it }
+                    val stack = java.util.ArrayDeque<android.view.View>()
+                    stack.add(root)
+                    while (stack.isNotEmpty()) {
+                        val v = stack.removeFirst()
+                        if (v is android.widget.TextView && v !is android.widget.Button) {
+                            val txt = v.text?.toString() ?: ""
+                            if (txt.contains("DEV9:") || txt.contains("[MC-TRACE]") || txt.contains("PerfLog:") || txt.contains("RegisterLibraryEntries") || txt.contains("PCSX2 ")) {
+                                var container: android.view.View = v
+                                var p = v.parent
+                                while (p is android.view.ViewGroup && p.id != android.R.id.content && p !== root) {
+                                    // Stop at the floating log card/ScrollView wrapper (not the full-screen root)
+                                    if (p.childCount <= 3 && p.width < root.width) {
+                                        container = p
+                                    }
+                                    p = p.parent
+                                }
+                                container.tag = "reliquary_log_overlay"
+                                return container
+                            }
+                        }
+                        if (v is android.view.ViewGroup) {
+                            for (i in 0 until v.childCount) stack.add(v.getChildAt(i))
                         }
                     }
+                    return null
                 }
+
+                val target = findLogContainer()
                 if (target != null) {
                     val show = target.visibility != android.view.View.VISIBLE
                     target.visibility = if (show) android.view.View.VISIBLE else android.view.View.GONE
@@ -51,7 +74,7 @@ def fix_log_btn(match):
 
 code = log_block_pattern.sub(fix_log_btn, code, count=1)
 
-# 2. Inject CLEAR LOG pill right after hudBtn in itemsBox
+# Keep CLEAR LOG pill right after hudBtn if not already added
 anchor = "        itemsBox.addView(hudBtn, itemLp)\n"
 if anchor in code and "clearLogBtn" not in code:
     extra_pills = '''        itemsBox.addView(hudBtn, itemLp)
@@ -70,4 +93,4 @@ if anchor in code and "clearLogBtn" not in code:
     code = code.replace(anchor, extra_pills, 1)
 
 main.write_text(code, encoding="utf-8")
-print("Fixed LOG WINDOW toggle and added CLEAR LOG pill")
+print("Updated LOG WINDOW toggle with deep recursive view search")
