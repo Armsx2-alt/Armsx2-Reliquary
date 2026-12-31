@@ -56,6 +56,7 @@ jobs:
               python3 patch_dev9_pills_and_log_toggle.py
               python3 patch_no_pause_and_menu_pill.py
               python3 patch_lsfg_core_and_menu.py
+              python3 patch_unlock_all_threads.py
 
 
       - name: Export updated patch
