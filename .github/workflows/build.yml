@@ -58,6 +58,7 @@ jobs:
               python3 patch_lsfg_core_and_menu.py
               python3 patch_adaptive_hardware_threads.py
               python3 patch_self_updater.py
+              python3 patch_adaptive_timing_and_readback.py
 
 
       - name: Export updated patch
