@@ -114,19 +114,21 @@ jobs:
           if-no-files-found: error
 
       - uses: actions/upload-artifact@v4
-        if: always()
         with:
           name: armsx2-magicgate-fixed-patch
           path: armsx2-magicgate-fixed.patch
+
       - name: Publish Official Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: build-${{ github.run_number }}
-          name: ARMSX2 Reliquary Build #${{ github.run_number }}
+          tag_name: 1.1.${{ github.run_number }}
+          name: ARMSX2 Reliquary 1.1.${{ github.run_number }}
+          body: Automated build of ARMSX2 Reliquary (${{ github.sha }}).
           make_latest: true
           files: |
             src/platforms/android/app/build/outputs/apk/**/*.apk
             armsx2-magicgate-fixed.patch
+
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
