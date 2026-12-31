@@ -2,7 +2,6 @@
 """Dynamically scales GS texture hash cache and preloading level in real time as available RAM fluctuates."""
 from pathlib import Path
 
-
 SOURCE = Path("src/pcsx2/GS/Renderers/HW/GSRendererHW.cpp")
 if not SOURCE.is_file():
     raise SystemExit(f"{SOURCE} not found; run from the ARMSX2 Reliquary repository root.")
@@ -38,6 +37,9 @@ new = """\tconst u64 hash_cache_usage = g_texture_cache->GetHashCacheMemoryUsage
 \tif (available_memory != 0 && physical_memory != 0)
 \t{
 \t\t// Adaptive RAM-tier safety reserve evaluated live every frame:
+\t\t// - >= 10.5 GiB (12GB+ flagships like S25): 1.25 GiB reserve (~6.75-7.75 GiB cache cap)
+\t\t// - >= 6.5 GiB (8GB devices): 1.75 GiB reserve
+\t\t// - < 6.5 GiB (6GB or less): 2.0 GiB reserve
 \t\tconst u64 free_memory_reserve =
 \t\t\t(physical_memory >= 10752ull * 1024 * 1024) ? (1280ull * 1024 * 1024) :
 \t\t\t(physical_memory >= 6656ull * 1024 * 1024)  ? (1792ull * 1024 * 1024) :
@@ -88,3 +90,4 @@ if "s_auto_downgraded_preload" not in code:
     code = code.replace(old, new, 1)
 
 SOURCE.write_text(code, encoding="utf-8")
+print("[AdaptiveRAM] Updated GSRendererHW.cpp with live tiered RAM limits and auto-recovery")
