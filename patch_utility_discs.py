@@ -33,39 +33,40 @@ for path in ata_files:
 
     if code != orig:
         open(path, "w", encoding="utf-8").write(code)
-        print(f"Patched {path}")
+        print(f"[UtilityDisc] Patched {path}")
 
 # 2. Patch CDVD.cpp:
-#    Place the KELF offset override AFTER `CDVD.KEY = ...` is logged/set so bytes [5] and [6] are NOT overwritten!
+#    Match `Unknown cdvdOffset for` AND overwrite the `cdvd.Key[5] = 0; cdvd.Key[6] = 1;` lines right after it!
 cdvd_path = "src/pcsx2/CDVD/CDVD.cpp"
 if os.path.exists(cdvd_path):
     cdvd = open(cdvd_path, encoding="utf-8").read()
     orig_cdvd = cdvd
 
-    # Remove earlier placement if present
-    cdvd = re.sub(
-        r'\n\t\tif \(DiscSerial\.starts_with\("PBPX-952"\) \|\| DiscSerial == "SCUS-97395"\)\n\t\t\{.*?\n\t\t\}',
-        '',
-        cdvd,
-        flags=re.DOTALL,
+    # Match the exact fallback lines in cdvdReadKey() after `Unknown cdvdOffset for %s`
+    fallback_pat = re.compile(
+        r'(Unknown cdvdOffset for %s"[^;]*;\s*\n\s*cdvd\.Key\[5\]\s*=\s*0;\s*\n\s*cdvd\.Key\[6\]\s*=\s*1;)'
+    )
+    replacement = (
+        r'\1\n'
+        r'\t\tif (DiscSerial.starts_with("PBPX-952") || DiscSerial == "SCUS-97395")\n'
+        r'\t\t{\n'
+        r'\t\t\tcdvd.Key[5] = static_cast<u8>((arg2 >> 8) & 0xFF);\n'
+        r'\t\t\tcdvd.Key[6] = static_cast<u8>(arg2 & 0xFF);\n'
+        r'\t\t\tConsole.WriteLn("[UtilityDisc] Applied KELF offset 0x%02X%02X (arg2=%d) for %s",\n'
+        r'\t\t\t\tcdvd.Key[5], cdvd.Key[6], arg2, DiscSerial.c_str());\n'
+        r'\t\t}'
     )
 
-    # Inject AFTER `CDVD.KEY = %02X,%02X,%02X,%02X,%02X,%02X,%02X` so cdvd.Key[5..6] stick!
-    key_log_pat = re.compile(
-        r'(Console\.WriteLn\("CDVD\.KEY = %02X,%02X,%02X,%02X,%02X,%02X,%02X"[^;]+;)'
-    )
-    hook_after_key = (
-        r'\1\n'
-        r'\tif ((DiscSerial.starts_with("PBPX-952") || DiscSerial == "SCUS-97395") && arg2 != 75 && arg2 != 3075)\n'
-        r'\t{\n'
-        r'\t\tcdvd.Key[5] = static_cast<u8>((arg2 >> 8) & 0xFF);\n'
-        r'\t\tcdvd.Key[6] = static_cast<u8>(arg2 & 0xFF);\n'
-        r'\t\tConsole.WriteLn("[UtilityDisc] Final KELF CDVD.KEY = %02X,%02X,%02X,%02X,%02X,%02X,%02X (arg2=%d)",\n'
-        r'\t\t\tcdvd.Key[0], cdvd.Key[1], cdvd.Key[2], cdvd.Key[3], cdvd.Key[4], cdvd.Key[5], cdvd.Key[6], arg2);\n'
-        r'\t}'
-    )
-    if "CDVD.KEY = %02X" in cdvd and "[UtilityDisc] Final KELF CDVD.KEY" not in cdvd:
-        cdvd = key_log_pat.sub(hook_after_key, cdvd, count=1)
+    if "Unknown cdvdOffset for %s" in cdvd and "[UtilityDisc] Applied KELF offset" not in cdvd:
+        new_cdvd, count = fallback_pat.subn(replacement, cdvd, count=1)
+        if count == 0:
+            # Fallback if spacing differs: print surrounding 6 lines in CI log so we never miss it
+            idx = cdvd.find("Unknown cdvdOffset for %s")
+            print("[UtilityDisc] WARNING: Could not match cdvd.Key[5..6] lines; context:")
+            print(cdvd[idx:idx+250])
+        else:
+            cdvd = new_cdvd
+            print("[UtilityDisc] Successfully patched cdvd.Key[5..6] after Unknown cdvdOffset")
 
     # Optional early SCPH-10000 MechaCon version override
     target = "case 0x03:"
@@ -90,4 +91,3 @@ if os.path.exists(cdvd_path):
 
     if cdvd != orig_cdvd:
         open(cdvd_path, "w", encoding="utf-8").write(cdvd)
-        print("Patched CDVD.cpp with post-log KELF CDVD.KEY override")
