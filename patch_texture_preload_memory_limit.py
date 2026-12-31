@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Use available system memory to bound the native GS texture hash cache."""
+"""Dynamically scales GS texture hash cache and preloading level in real time as available RAM fluctuates."""
 from pathlib import Path
 
 
@@ -31,36 +31,58 @@ old = """\tif (g_texture_cache->GetHashCacheMemoryUsage() > 1024 * 1024 * 1024)
 new = """\tconst u64 hash_cache_usage = g_texture_cache->GetHashCacheMemoryUsage();
 \tconst u64 available_memory = GetAvailablePhysicalMemory();
 \tconst u64 physical_memory = GetPhysicalMemory();
-\tconstexpr u64 HASH_CACHE_FREE_MEMORY_RESERVE = 1024ull * 1024 * 1024;
 \tconstexpr u64 FALLBACK_HASH_CACHE_LIMIT = 1024ull * 1024 * 1024;
 \tu64 hash_cache_limit = FALLBACK_HASH_CACHE_LIMIT;
+\tstatic bool s_auto_downgraded_preload = false;
+
 \tif (available_memory != 0 && physical_memory != 0)
 \t{
-\t\t// Add cached bytes back to available RAM to estimate headroom before this cache grew.
+\t\t// Adaptive RAM-tier safety reserve evaluated live every frame:
+\t\tconst u64 free_memory_reserve =
+\t\t\t(physical_memory >= 10752ull * 1024 * 1024) ? (1280ull * 1024 * 1024) :
+\t\t\t(physical_memory >= 6656ull * 1024 * 1024)  ? (1792ull * 1024 * 1024) :
+\t\t\t                                             (2048ull * 1024 * 1024);
+
 \t\tconst u64 available_memory_limit =
-\t\t\tavailable_memory > HASH_CACHE_FREE_MEMORY_RESERVE ?
-\t\t\t\tavailable_memory - HASH_CACHE_FREE_MEMORY_RESERVE + hash_cache_usage : 0;
+\t\t\tavailable_memory > free_memory_reserve ?
+\t\t\t\tavailable_memory - free_memory_reserve + hash_cache_usage : 0;
 \t\tconst u64 physical_memory_limit =
-\t\t\tphysical_memory > HASH_CACHE_FREE_MEMORY_RESERVE ?
-\t\t\t\tphysical_memory - HASH_CACHE_FREE_MEMORY_RESERVE : 0;
+\t\t\tphysical_memory > free_memory_reserve ?
+\t\t\t\tphysical_memory - free_memory_reserve : 0;
 \t\thash_cache_limit = std::min(available_memory_limit, physical_memory_limit);
+
+\t\t// Auto-recover Full texture preloading once free RAM rebounds (+1.5 GiB hysteresis)
+\t\tif (s_auto_downgraded_preload &&
+\t\t    GSConfig.TexturePreloading == TexturePreloadingLevel::Partial &&
+\t\t    available_memory > (free_memory_reserve + 1536ull * 1024 * 1024))
+\t\t{
+\t\t\tGSConfig.TexturePreloading = TexturePreloadingLevel::Full;
+\t\t\ts_auto_downgraded_preload = false;
+\t\t\tHost::AddKeyedOSDMessage("HashCacheRecover",
+\t\t\t\tTRANSLATE_FS("GS", "Available RAM recovered; re-enabling Full texture preloading."),
+\t\t\t\tHost::OSD_QUICK_DURATION);
+\t\t}
 \t}
 
 \tif (hash_cache_usage > hash_cache_limit)
 \t{
 \t\tHost::AddKeyedOSDMessage("HashCacheOverflow",
-\t\t\tfmt::format(TRANSLATE_FS("GS", "Hash cache used {:.2f} MB (adaptive limit {:.2f} MB), disabling."),
+\t\t\tfmt::format(TRANSLATE_FS("GS", "Hash cache used {:.2f} MB (live limit {:.2f} MB), trimming."),
 \t\t\t\tstatic_cast<double>(hash_cache_usage) / 1048576.0,
 \t\t\t\tstatic_cast<double>(hash_cache_limit) / 1048576.0),
 \t\t\tHost::OSD_ERROR_DURATION);
 \t\tDropAllDeferredScratchCopies();
 \t\tg_texture_cache->RemoveAll(true, false, true);
 \t\tg_gs_device->PurgePool();
-\t\tGSConfig.TexturePreloading = TexturePreloadingLevel::Partial;
+\t\tif (GSConfig.TexturePreloading == TexturePreloadingLevel::Full)
+\t\t{
+\t\t\tGSConfig.TexturePreloading = TexturePreloadingLevel::Partial;
+\t\t\ts_auto_downgraded_preload = true;
+\t\t}
 \t}
 """
 
-if "HASH_CACHE_FREE_MEMORY_RESERVE" not in code:
+if "s_auto_downgraded_preload" not in code:
     if code.count(old) != 1:
         raise SystemExit(f"{SOURCE}: expected one 1 GiB texture hash cache guard")
     code = code.replace(old, new, 1)
