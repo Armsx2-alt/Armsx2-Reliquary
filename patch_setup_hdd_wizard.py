@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
-Adds an interactive sparse RAW HDD creation step to the first-time setup flow
-and a CREATE HDD pill in DEV9 TOOLS so users can choose 20 GB, 40 GB, or Skip.
-Creates sparse files in /storage/emulated/0/Android/ArmReliquary/hostfs/hdd.raw using Os.ftruncate.
+Adds an interactive HDD Setup Wizard (and CREATE HDD pill in DEV9 TOOLS) letting users choose:
+- Format: .raw, .img, or .vhd (with valid 512-byte VHD footer)
+- Size: 20 GB or 40 GB sparse allocation in /storage/emulated/0/Android/ArmReliquary/hostfs/
 """
 import re
 from pathlib import Path
@@ -12,32 +12,98 @@ main = next(JAVA.rglob("Main.kt"))
 code = main.read_text(encoding="utf-8")
 
 SETUP_HDD_HELPER = '''
-private fun createSparseHddInHostfs(sizeGb: Int) {
+private fun buildFixedVhdFooter(sizeBytes: Long): ByteArray {
+    val footer = ByteArray(512)
+    val buf = java.nio.ByteBuffer.wrap(footer).order(java.nio.ByteOrder.BIG_ENDIAN)
+    // Cookie "conectix"
+    "conectix".toByteArray(Charsets.US_ASCII).copyInto(footer, 0)
+    buf.putInt(8, 0x00000002)      // Features: Reserved
+    buf.putInt(12, 0x00010000)     // File Format Version: 1.0
+    buf.putLong(16, -1L)           // Data Offset: 0xFFFFFFFFFFFFFFFF (Fixed VHD)
+    buf.putInt(24, (System.currentTimeMillis() / 1000L - 946684800L).toInt())
+    "vpc ".toByteArray(Charsets.US_ASCII).copyInto(footer, 28)
+    buf.putInt(32, 0x00050003)     // Creator Version
+    "Wi2k".toByteArray(Charsets.US_ASCII).copyInto(footer, 36)
+    buf.putLong(40, sizeBytes)     // Original Size
+    buf.putLong(48, sizeBytes)     // Current Size
+
+    // Standard ATA CHS calculation for VHD geometry
+    val totalSectors = (sizeBytes / 512L).coerceAtMost(65535L * 16L * 255L).toInt()
+    val sectorsPerTrack: Int
+    val heads: Int
+    var cylinderTimesHeads: Int
+    if (totalSectors > 65535 * 16 * 63) {
+        sectorsPerTrack = 255
+        heads = 16
+        cylinderTimesHeads = totalSectors / sectorsPerTrack
+    } else {
+        sectorsPerTrack = 17
+        cylinderTimesHeads = totalSectors / sectorsPerTrack
+        heads = ((cylinderTimesHeads + 1023) / 1024).coerceAtLeast(4)
+        if (cylinderTimesHeads >= heads * 1024 || heads > 16) {
+            sectorsPerTrack = 31
+            heads = 16
+            cylinderTimesHeads = totalSectors / sectorsPerTrack
+        }
+        if (cylinderTimesHeads >= heads * 1024) {
+            sectorsPerTrack = 63
+            heads = 16
+            cylinderTimesHeads = totalSectors / sectorsPerTrack
+        }
+    }
+    val cylinders = (cylinderTimesHeads / heads).coerceAtMost(65535)
+    buf.putShort(56, cylinders.toShort())
+    footer[58] = heads.toByte()
+    footer[59] = sectorsPerTrack.toByte()
+
+    buf.putInt(60, 2)              // Disk Type: Fixed hard disk (2)
+    java.util.UUID.randomUUID().let { uuid ->
+        buf.putLong(68, uuid.mostSignificantBits)
+        buf.putLong(76, uuid.leastSignificantBits)
+    }
+
+    // One's complement checksum over the 512-byte footer (with checksum field zeroed)
+    var sum = 0
+    for (i in 0 until 512) {
+        sum += (footer[i].toInt() and 0xFF)
+    }
+    buf.putInt(64, sum.inv())
+    return footer
+}
+
+private fun createSparseHddInHostfs(sizeGb: Int, ext: String) {
     try {
         val hostfsDir = java.io.File("/storage/emulated/0/Android/ArmReliquary/hostfs")
         hostfsDir.mkdirs()
-        val hddFile = java.io.File(hostfsDir, "hdd.raw")
+        val fileName = "hdd.$ext"
+        val hddFile = java.io.File(hostfsDir, fileName)
         if (hddFile.exists() && hddFile.length() > 0L) {
             android.widget.Toast.makeText(
                 this,
-                "hdd.raw already exists in hostfs (${hddFile.length() / (1024L * 1024L * 1024L)} GB)",
+                "$fileName already exists in hostfs (${hddFile.length() / (1024L * 1024L * 1024L)} GB)",
                 android.widget.Toast.LENGTH_SHORT
             ).show()
             return
         }
         val bytes = sizeGb.toLong() * 1024L * 1024L * 1024L
         java.io.RandomAccessFile(hddFile, "rw").use { raf ->
-            raf.setLength(bytes)
+            if (ext.equals("vhd", ignoreCase = true)) {
+                raf.setLength(bytes + 512L)
+                raf.seek(bytes)
+                raf.write(buildFixedVhdFooter(bytes))
+            } else {
+                raf.setLength(bytes)
+            }
         }
         android.widget.Toast.makeText(
             this,
-            "Created ${sizeGb} GB sparse hdd.raw in hostfs (0 MB physical until formatted)",
+            "Created ${sizeGb} GB sparse $fileName in hostfs (near-0 MB physical until formatted)",
             android.widget.Toast.LENGTH_LONG
         ).show()
     } catch (e: Exception) {
         android.widget.Toast.makeText(
             this,
-            "Failed to create hdd.raw: ${e.message}",
+            "Failed to create hdd.$ext: ${e.message}",
             android.widget.Toast.LENGTH_LONG
         ).show()
     }
@@ -46,15 +112,22 @@ private fun createSparseHddInHostfs(sizeGb: Int) {
 private fun promptSetupHddWizardIfNeeded(forceShow: Boolean = false) {
     val prefs = getSharedPreferences("reliquary_setup_prefs", android.content.Context.MODE_PRIVATE)
     val hostfsDir = java.io.File("/storage/emulated/0/Android/ArmReliquary/hostfs")
-    val hasExistingRaw = hostfsDir.listFiles()?.any { it.name.endsWith(".raw", ignoreCase = true) && it.length() > 0L } == true
+    val hasExistingHdd = hostfsDir.listFiles()?.any { f ->
+        val n = f.name.lowercase()
+        (n.endsWith(".raw") || n.endsWith(".img") || n.endsWith(".vhd")) && f.length() > 0L
+    } == true
 
-    if (!forceShow && (prefs.getBoolean("hdd_wizard_done", false) || hasExistingRaw)) {
+    if (!forceShow && (prefs.getBoolean("hdd_wizard_done", false) || hasExistingHdd)) {
         return
     }
 
     val options = arrayOf(
-        "Create 20 GB Sparse HDD (Recommended for mobile)",
-        "Create 40 GB Sparse HDD (Standard SCPH-20401)",
+        "Create 20 GB .raw (Sparse, Recommended)",
+        "Create 40 GB .raw (Sparse, Standard SCPH-20401)",
+        "Create 20 GB .img (Sparse Flat Image)",
+        "Create 40 GB .img (Sparse Flat Image)",
+        "Create 20 GB .vhd (Fixed VHD w/ Footer)",
+        "Create 40 GB .vhd (Fixed VHD w/ Footer)",
         "Skip (No HDD / Configure Later)"
     )
 
@@ -63,8 +136,12 @@ private fun promptSetupHddWizardIfNeeded(forceShow: Boolean = false) {
         .setItems(options) { _, which ->
             prefs.edit().putBoolean("hdd_wizard_done", true).apply()
             when (which) {
-                0 -> createSparseHddInHostfs(20)
-                1 -> createSparseHddInHostfs(40)
+                0 -> createSparseHddInHostfs(20, "raw")
+                1 -> createSparseHddInHostfs(40, "raw")
+                2 -> createSparseHddInHostfs(20, "img")
+                3 -> createSparseHddInHostfs(40, "img")
+                4 -> createSparseHddInHostfs(20, "vhd")
+                5 -> createSparseHddInHostfs(40, "vhd")
                 else -> {}
             }
         }
@@ -81,7 +158,6 @@ if "promptSetupHddWizardIfNeeded" not in code:
     if last_brace != -1:
         code = code[:last_brace] + SETUP_HDD_HELPER + "\n}\n"
 
-    # Trigger right after startup sequence finishes (2.4s delay) on first setup if no .raw exists
     on_create_pat = re.compile(r'(super\.onCreate\([^)]*\))')
     if on_create_pat.search(code):
         code = on_create_pat.sub(
@@ -90,7 +166,6 @@ if "promptSetupHddWizardIfNeeded" not in code:
             count=1,
         )
 
-    # Also add a "CREATE HDD" pill in DEV9 TOOLS so users can run the wizard anytime
     anchor = "        itemsBox.addView(hudBtn, itemLp)\n"
     if anchor in code and "createHddPillBtn" not in code:
         pill = '''        itemsBox.addView(hudBtn, itemLp)
@@ -105,4 +180,4 @@ if "promptSetupHddWizardIfNeeded" not in code:
         code = code.replace(anchor, pill, 1)
 
     main.write_text(code, encoding="utf-8")
-    print("[SetupHDD] Added interactive sparse HDD setup dialog and CREATE HDD pill to Main.kt")
+    print("[SetupHDD] Added .raw/.img/.vhd sparse HDD setup dialog and CREATE HDD pill to Main.kt")
