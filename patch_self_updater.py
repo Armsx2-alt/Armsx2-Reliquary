@@ -6,6 +6,11 @@ from pathlib import Path
 ANDROID_DIR = Path("src/platforms/android")
 patched_files = 0
 
+OLD_OWNER = "ARMSX2"
+OLD_REPO = "ARMSX2"
+NEW_OWNER = "Armsx2-alt"
+NEW_REPO = "Armsx2-Reliquary"
+
 for ext in ("*.kt", "*.java", "*.xml", "*.gradle", "*.kts"):
     for src_file in ANDROID_DIR.rglob(ext):
         try:
@@ -15,26 +20,17 @@ for ext in ("*.kt", "*.java", "*.xml", "*.gradle", "*.kts"):
 
         orig = code
 
-        if "ARMSX2/ARMSX2" in code or "releases" in code.lower() or "update" in src_file.name.lower():
-            code = code.replace(
-                "https://github.com",
-                "https://github.com",
-            )
-            code = code.replace(
-                "https://github.com",
-                "https://github.com",
-            )
-            code = code.replace(
-                '"ARMSX2/ARMSX2"',
-                '"Armsx2-alt/Armsx2-Reliquary"',
+        if f"{OLD_OWNER}/{OLD_REPO}" in code or "releases" in code.lower() or "update" in src_file.name.lower():
+            code = code.replace(f"{OLD_OWNER}/{OLD_REPO}", f"{NEW_OWNER}/{NEW_REPO}")
+            code = re.sub(
+                r'(\b(?:OWNER|REPO_OWNER|GITHUB_OWNER|UPSTREAM_OWNER)\s*=\s*)"' + OLD_OWNER + '"',
+                r'\g<1>"' + NEW_OWNER + '"',
+                code,
             )
             code = re.sub(
-                r'(\b(?:OWNER|REPO_OWNER|GITHUB_OWNER|UPSTREAM_OWNER)\s*=\s*)"ARMSX2"',
-                r'\g<1>"Armsx2-alt"',
-            )
-            code = re.sub(
-                r'(\b(?:REPO|REPO_NAME|GITHUB_REPO|UPSTREAM_REPO)\s*=\s*)"ARMSX2"',
-                r'\g<1>"Armsx2-Reliquary"',
+                r'(\b(?:REPO|REPO_NAME|GITHUB_REPO|UPSTREAM_REPO)\s*=\s*)"' + OLD_REPO + '"',
+                r'\g<1>"' + NEW_REPO + '"',
+                code,
             )
 
         if code != orig:
