@@ -81,8 +81,8 @@ jobs:
       - run: rustup target add aarch64-linux-android
       - name: Build APK (installs beside your current ARMSX2)
         working-directory: src/platforms/android
-        run: CMAKE_BUILD_PARALLEL_LEVEL=2 ./gradlew :app:assembleGithubRelease --stacktrace -Parmsx2.applicationId=com.futuremark.dmandroid.application -Parmsx2.versionCode=${{ github.run_number }} -Parmsx2.march=armv8.2-a+fp16+dotprod -Parmsx2.pgo=optimize -Parmsx2.pgoProfile=$GITHUB_WORKSPACE/src/platforms/android/pgo/armsx2.profdata
-      
+        run: CMAKE_BUILD_PARALLEL_LEVEL=2 ./gradlew :app:assembleGithubRelease --stacktrace -Parmsx2.applicationId=com.futuremark.dmandroid.application -Parmsx2.versionCode=${{ github.run_number }} -Parmsx2.versionName=1.1.${{ github.run_number }} -Parmsx2.march=armv8.2-a+fp16+dotprod -Parmsx2.pgo=optimize -Parmsx2.pgoProfile=$GITHUB_WORKSPACE/src/platforms/android/pgo/armsx2.profdata
+
       - name: Sign APK with persistent keystore
         env:
           SIGNING_KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
