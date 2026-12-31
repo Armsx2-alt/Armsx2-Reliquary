@@ -53,6 +53,7 @@ jobs:
               python3 patch_dev9_log_53001.py
               python3 patch_no_background_pause.py
               python3 patch_hud.py
+              python3 patch_no_pause_and_menu_pill.py
 
 
       - name: Export updated patch
