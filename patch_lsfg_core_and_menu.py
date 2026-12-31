@@ -119,3 +119,12 @@ for res_or_kt in list(JAVA.rglob("*.kt")) + list(JAVA.rglob("*.xml")):
                 print(f"[LSFG-UI-Context] {res_or_kt}:{idx+1}")
                 for lno in range(start, end):
                     print(f"  {lno+1}: {lines[lno]}")
+for kt in JAVA.rglob("*.kt"):
+    lines = kt.read_text(encoding="utf-8", errors="ignore").splitlines()
+    for i, line in enumerate(lines):
+        if '"x2"' in line or "lsfgMultiplier" in line or "monolith" in line.lower() or "splash" in line.lower():
+            start = max(0, i - 3)
+            end = min(len(lines), i + 12)
+            print(f"[UI-Target] {kt}:{i+1}")
+            for j in range(start, end):
+                print(f"  {j+1}: {lines[j]}")
