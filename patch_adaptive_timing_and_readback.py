@@ -13,7 +13,7 @@ import os
 import re
 from pathlib import Path
 
-# 1. Patch speedhack defaults in Pcsx2Config / Android settings initialization
+# 1. Patch speedhack defaults in Pcsx2Config
 cfg_patched = 0
 for root, _, files in os.walk("src/pcsx2"):
     for fname in files:
@@ -26,8 +26,7 @@ for root, _, files in os.walk("src/pcsx2"):
             continue
 
         orig = code
-        # Hook into Pcsx2Config::SpeedhackOptions::Set() or LoadSave where vu1Instant / vuFlagHack are finalized
-        if "vu1Instant" in code and "vuFlagHack" in code and "Reliquary_ApplyAdaptiveTiming" not in code:
+        if "vu1Instant" in code and "vuFlagHack" in code and "Reliquary_IsAllBigCoreTiming" not in code:
             helper = r'''
 #include <cstdio>
 static bool Reliquary_IsAllBigCoreTiming()
@@ -51,7 +50,6 @@ static bool Reliquary_IsAllBigCoreTiming()
     return cached == 1;
 }
 '''
-            # When SpeedhackOptions::Set(BaseSpeedhackOptions) runs, disable timing-distorting VU hacks on All-Big-Core SoCs
             set_pat = re.compile(r'(void\s+Pcsx2Config::SpeedhackOptions::Set\s*\([^)]+\)\s*\{)')
             if set_pat.search(code):
                 code = helper + "\n" + set_pat.sub(
@@ -70,38 +68,42 @@ static bool Reliquary_IsAllBigCoreTiming()
             print(f"[AdaptiveTiming] Patched speedhack defaults in {path}")
             cfg_patched += 1
 
-# 2. Patch GSRendererHW.cpp for telemetry-driven HardwareDownloadMode (Accurate <-> Unsynchronized)
+# 2. Patch GSRendererHW.cpp with self-contained static declarations
 gs_hw = Path("src/pcsx2/GS/Renderers/HW/GSRendererHW.cpp")
 if gs_hw.is_file():
     code = gs_hw.read_text(encoding="utf-8")
     orig = code
 
-    # Track readbacks inside Read() / Download() and adapt HardwareDownloadMode dynamically every 60 frames
-    read_anchor = "void GSRendererHW::Read(GSOffset& off, const GSVector4i& r, bool invalidate_tc)"
-    if read_anchor in code and "s_reliquary_readbacks_window" not in code:
-        tracker_decl = """static u32 s_reliquary_readbacks_window = 0;
-static bool s_reliquary_auto_unsync = false;
-static GSHardwareDownloadMode s_reliquary_saved_dl_mode = GSHardwareDownloadMode::Enabled;
-
-"""
-        code = code.replace(read_anchor, tracker_decl + read_anchor, 1)
-        code = code.replace(
-            read_anchor + "\n{",
-            read_anchor + "\n{\n\ts_reliquary_readbacks_window++;",
-            1,
+    # Declare atomic readback counter right above GSRendererHW::Draw()
+    draw_fn_pat = re.compile(r'(void\s+GSRendererHW::Draw\s*\(\s*\)\s*\{)')
+    if draw_fn_pat.search(code) and "s_reliquary_readbacks_window" not in code:
+        code = draw_fn_pat.sub(
+            r'static u32 s_reliquary_readbacks_window = 0;\n\n\1',
+            code,
+            count=1,
         )
 
-    # Evaluate readback storm rate once per frame inside Draw() right near the hash cache check
+    # Increment readback counter inside GSRendererHW::Read(...) regardless of exact parameter names
+    read_fn_pat = re.compile(r'(void\s+GSRendererHW::Read\s*\([^)]+\)\s*\{)')
+    if read_fn_pat.search(code) and "s_reliquary_readbacks_window++;" not in code:
+        code = read_fn_pat.sub(
+            r'\1\n\ts_reliquary_readbacks_window++;',
+            code,
+            count=1,
+        )
+
+    # Declare local static state inside Draw() right before hash_cache_usage
     draw_hook = "const u64 hash_cache_usage = g_texture_cache->GetHashCacheMemoryUsage();"
     if draw_hook in code and "s_reliquary_frame_counter" not in code:
         adaptive_dl = """static u32 s_reliquary_frame_counter = 0;
+\tstatic bool s_reliquary_auto_unsync = false;
+\tstatic GSHardwareDownloadMode s_reliquary_saved_dl_mode = GSHardwareDownloadMode::Enabled;
 \tif (++s_reliquary_frame_counter >= 60)
 \t{
 \t\tconst u32 rb_per_sec = s_reliquary_readbacks_window;
 \t\ts_reliquary_readbacks_window = 0;
 \t\ts_reliquary_frame_counter = 0;
 
-\t\t// If readbacks exceed 18/sec (2D UI / POL readback storm), shift to Unsynchronized to stop GMEM stalls
 \t\tif (!s_reliquary_auto_unsync &&
 \t\t    rb_per_sec > 18 &&
 \t\t    GSConfig.HardwareDownloadMode == GSHardwareDownloadMode::Enabled)
@@ -124,6 +126,6 @@ static GSHardwareDownloadMode s_reliquary_saved_dl_mode = GSHardwareDownloadMode
 
     if code != orig:
         gs_hw.write_text(code, encoding="utf-8")
-        print("[AdaptiveTiming] Patched GSRendererHW.cpp with live readback-driven HardwareDownloadMode")
+        print("[AdaptiveTiming] Patched GSRendererHW.cpp cleanly")
 
 print(f"[AdaptiveTiming] Summary -> Config files: {cfg_patched}")
