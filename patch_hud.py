@@ -104,7 +104,7 @@ object ReliquaryHud {
         }
         a.addContentView(bar, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
-            Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = (44 * dp).toInt() })
+            Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = (36 * dp).toInt() })
 
         val thread = HandlerThread(TAG).apply { start() }
         val worker = Handler(thread.looper)
