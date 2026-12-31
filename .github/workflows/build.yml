@@ -28,6 +28,7 @@ jobs:
           python3 patch_dev9_rxqueue.py
           python3 patch_dev9_sendthread.py
           python3 patch_usb_hostfs.py
+          python3 patch_auto_hdd_creation.py
 
       - name: Apply DEV9 live Ethernet hot-toggle & crash fix
         run: |
