@@ -3,18 +3,16 @@
 Adaptive CPU Topology Check (scoped strictly to src/pcsx2):
 - Inspects /sys/devices/system/cpu/cpu*/cpu_capacity at runtime.
 - On all-big-core SoCs (e.g., Snapdragon 8 Elite / Dimensity 9300+, min capacity >= 600):
-  bypasses sched_setaffinity / pthread_setaffinity_np and unlocks masks (0xff) for native dynamic scheduling.
+  bypasses sched_setaffinity and unlocks masks (0xff) for native dynamic scheduling.
 - On pre-2025 mixed big.LITTLE SoCs (with efficiency cores < 600):
   preserves upstream affinity pinning to prevent efficiency-core micro-stutters.
 """
 import os
 import re
 
-HELPER_FUNC = r'''
+BASE_HELPER = r'''
 #include <cstdio>
 #include <cstdlib>
-#include <sched.h>
-#include <pthread.h>
 
 static bool Reliquary_IsAllBigCoreSoC()
 {
@@ -46,19 +44,15 @@ static bool Reliquary_IsAllBigCoreSoC()
         core_count, min_cap, cached ? "All-Big-Core (Dynamic Native Threads)" : "big.LITTLE (Affinity Pinning Kept)");
     return cached == 1;
 }
+'''
 
+SCHED_WRAPPER = r'''
+#include <sched.h>
 static inline int Reliquary_sched_setaffinity(pid_t pid, size_t cpusetsize, const cpu_set_t* mask)
 {
     if (Reliquary_IsAllBigCoreSoC())
         return 0;
     return sched_setaffinity(pid, cpusetsize, mask);
-}
-
-static inline int Reliquary_pthread_setaffinity_np(pthread_t thread, size_t cpusetsize, const cpu_set_t* cpuset)
-{
-    if (Reliquary_IsAllBigCoreSoC())
-        return 0;
-    return pthread_setaffinity_np(thread, cpusetsize, cpuset);
 }
 '''
 
@@ -75,15 +69,13 @@ for root, _, files in os.walk("src/pcsx2"):
             continue
 
         orig = code
-        needs_helper = False
+        needs_base = False
+        needs_sched = False
 
         if "sched_setaffinity(" in code:
             code = code.replace("sched_setaffinity(", "Reliquary_sched_setaffinity(")
-            needs_helper = True
-
-        if "pthread_setaffinity_np(" in code:
-            code = code.replace("pthread_setaffinity_np(", "Reliquary_pthread_setaffinity_np(")
-            needs_helper = True
+            needs_base = True
+            needs_sched = True
 
         if "Placement:" in code or "helpers" in code or "GSBack" in code:
             before_mask = code
@@ -103,10 +95,11 @@ for root, _, files in os.walk("src/pcsx2"):
                 code,
             )
             if code != before_mask:
-                needs_helper = True
+                needs_base = True
 
-        if needs_helper and "Reliquary_IsAllBigCoreSoC" not in orig:
-            code = HELPER_FUNC + "\n" + code
+        if needs_base and "Reliquary_IsAllBigCoreSoC" not in orig:
+            header_inject = BASE_HELPER + (SCHED_WRAPPER if needs_sched else "")
+            code = header_inject + "\n" + code
 
         if code != orig:
             open(path, "w", encoding="utf-8").write(code)
