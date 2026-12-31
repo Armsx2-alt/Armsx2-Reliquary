@@ -79,7 +79,28 @@ jobs:
       - run: rustup target add aarch64-linux-android
       - name: Build APK (installs beside your current ARMSX2)
         working-directory: src/platforms/android
-        run: CMAKE_BUILD_PARALLEL_LEVEL=2 ./gradlew :app:assembleGithubRelease --stacktrace -Parmsx2.applicationId=com.futuremark.dmandroid.application -Parmsx2.march=armv8.2-a+fp16+dotprod -Parmsx2.pgo=optimize -Parmsx2.pgoProfile=$GITHUB_WORKSPACE/src/platforms/android/pgo/armsx2.profdata
+        run: CMAKE_BUILD_PARALLEL_LEVEL=2 ./gradlew :app:assembleGithubRelease --stacktrace -Parmsx2.applicationId=com.futuremark.dmandroid.application -Parmsx2.versionCode=${{ github.run_number }} -Parmsx2.march=armv8.2-a+fp16+dotprod -Parmsx2.pgo=optimize -Parmsx2.pgoProfile=$GITHUB_WORKSPACE/src/platforms/android/pgo/armsx2.profdata
+      
+      - name: Sign APK with persistent keystore
+        env:
+          SIGNING_KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        run: |
+          echo "$SIGNING_KEYSTORE_BASE64" | base64 -d > reliquary.jks
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)
+          for apk in src/platforms/android/app/build/outputs/apk/**/*.apk; do
+            "$APKSIGNER" sign \
+              --ks reliquary.jks \
+              --ks-key-alias "$SIGNING_KEY_ALIAS" \
+              --ks-pass "pass:$SIGNING_STORE_PASSWORD" \
+              --key-pass "pass:$SIGNING_KEY_PASSWORD" \
+              "$apk"
+            "$APKSIGNER" verify --print-certs "$apk"
+          done
+          rm -f reliquary.jks
+
 
 
 
