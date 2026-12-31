@@ -68,18 +68,18 @@ static bool Reliquary_IsAllBigCoreTiming()
             print(f"[AdaptiveTiming] Patched speedhack defaults in {path}")
             cfg_patched += 1
 
-# 2. Patch GSRendererHW.cpp with self-contained static declarations using GSConfig.HWDownloadMode
+# 2. Patch GSRendererHW.cpp with file-scope declaration anchored to common/Console.h
 gs_hw = Path("src/pcsx2/GS/Renderers/HW/GSRendererHW.cpp")
 if gs_hw.is_file():
     code = gs_hw.read_text(encoding="utf-8")
     orig = code
 
-    draw_fn_pat = re.compile(r'(void\s+GSRendererHW::Draw\s*\(\s*\)\s*\{)')
-    if draw_fn_pat.search(code) and "s_reliquary_readbacks_window" not in code:
-        code = draw_fn_pat.sub(
-            r'static u32 s_reliquary_readbacks_window = 0;\n\n\1',
-            code,
-            count=1,
+    console_inc = '#include "common/Console.h"\n'
+    if console_inc in code and "s_reliquary_readbacks_window" not in code:
+        code = code.replace(
+            console_inc,
+            console_inc + "static u32 s_reliquary_readbacks_window = 0;\n",
+            1,
         )
 
     read_fn_pat = re.compile(r'(void\s+GSRendererHW::Read\s*\([^)]+\)\s*\{)')
