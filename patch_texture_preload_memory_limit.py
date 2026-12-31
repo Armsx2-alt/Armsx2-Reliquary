@@ -56,7 +56,7 @@ new = """\tconst u64 hash_cache_usage = g_texture_cache->GetHashCacheMemoryUsage
 \t\t\tGSConfig.TexturePreloading = TexturePreloadingLevel::Full;
 \t\t\ts_auto_downgraded_preload = false;
 \t\t\tHost::AddKeyedOSDMessage("HashCacheRecover",
-\t\t\t\tTRANSLATE_FS("GS", "Available RAM recovered; re-enabling Full texture preloading."),
+\t\t\t\tTRANSLATE_STR("GS", "Available RAM recovered; re-enabling Full texture preloading."),
 \t\t\t\tHost::OSD_INFO_DURATION);
 \t\t}
 \t}
