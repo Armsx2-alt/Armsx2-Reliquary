@@ -35,7 +35,7 @@ for path in ata_files:
         open(path, "w", encoding="utf-8").write(code)
         print(f"[UtilityDisc] Patched {path}")
 
-# 2. Patch CDVD.cpp right after `CDVD.KEY = {:02X},...` (or `%02X`) so cdvd.Key[5..6] stick!
+# 2. Patch CDVD.cpp right after `CDVD.KEY = {:02X},...` so cdvd.Key[5..6] stick!
 cdvd_path = "src/pcsx2/CDVD/CDVD.cpp"
 if os.path.exists(cdvd_path):
     cdvd = open(cdvd_path, encoding="utf-8").read()
@@ -84,4 +84,4 @@ if os.path.exists(cdvd_path):
         cdvd = cdvd.replace(target, hook, 1)
 
     if cdvd != orig_cdvd:
-        open(cdvd_path, "w", encoding="utf-8").write(cdvd)
+        open(cdvd_path, "w", encoding="utf-8").write(code if False else cdvd)
