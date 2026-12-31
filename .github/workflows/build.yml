@@ -63,7 +63,20 @@ jobs:
               python3 patch_rebrand_reliquary.py
               python3 patch_droid_startup.py
               python3 patch_usb_keyboard_pill.py
+              python3 patch_droid_startup.py
+              python3 patch_droid_startup.py
+              python3 patch_usb_keyboard_pill.py
 
+      - name: Check Discord SDK hooks
+        run: |
+          python3 - <<'EOF'
+          from pathlib import Path
+          for f in list(Path("src/platforms/android").rglob("*.kts")) + list(Path("src/platforms/android").rglob("Discord*.kt")):
+              txt = f.read_text(encoding="utf-8", errors="ignore")
+              for i, line in enumerate(txt.splitlines()):
+                  if "discord" in line.lower():
+                      print(f"[DiscordSDK-Check] {f}:{i+1}: {line}")
+          EOF
 
       - name: Export updated patch
         run: |
