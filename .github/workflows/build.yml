@@ -91,7 +91,8 @@ jobs:
         run: |
           echo "$SIGNING_KEYSTORE_BASE64" | base64 -d > reliquary.jks
           APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)
-          for apk in src/platforms/android/app/build/outputs/apk/**/*.apk; do
+          find src/platforms/android/app/build/outputs/apk -name "*.apk" | while read -r apk; do
+            echo "Signing $apk"
             "$APKSIGNER" sign \
               --ks reliquary.jks \
               --ks-key-alias "$SIGNING_KEY_ALIAS" \
