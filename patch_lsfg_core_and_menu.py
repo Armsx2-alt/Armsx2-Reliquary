@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
-Integrates fractional LSFG multipliers (x1.25, x1.5, x1.75) cleanly using scaled x100 encoding
-in GSConfig.LsfgMultiplier (u8: 125=1.25x, 150=1.50x, 175=1.75x, while 2/3/4 remain 2x/3x/4x)
-and adds x1.25 / x1.5 / x1.75 options to the Android Settings UI.
+Integrates fractional LSFG multipliers (x1.25, x1.5, x1.75) into:
+1. ARMSX2 C++ core (VKSwapChain.cpp fractional phase accumulator + clamp bounds)
+2. Android Settings menu (Generated Frames chips + float/x100 preference persistence)
 """
 import os
 import re
@@ -11,7 +11,9 @@ from pathlib import Path
 cpp_hits = []
 kt_hits = []
 
-# 1. Patch VKSwapChain.cpp (and any LSFG consumer) to support both legacy (2..4) and x100 (125..400) multipliers
+# ==============================================================================
+# PART 1: C++ Core LSFG Scaled Multiplier (125 = 1.25x, 150 = 1.5x, 175 = 1.75x)
+# ==============================================================================
 for root, _, files in os.walk("src/pcsx2"):
     for fname in files:
         if not fname.endswith((".cpp", ".h", ".hpp")):
@@ -24,15 +26,12 @@ for root, _, files in os.walk("src/pcsx2"):
 
         orig = code
 
-        # Widen clamp bounds on LsfgMultiplier from (val, 2, 4) to support 125..400 as well
         code = re.sub(
             r'std::clamp<u8>\(([^,]+LsfgMultiplier[^,]*),\s*2,\s*4\)',
             r'static_cast<u8>(std::clamp<int>(\g<1>, 2, 250))',
             code,
         )
 
-        # Replace `const u32 extra = std::max<u32>(GSConfig.LsfgMultiplier, 2u) - 1u;` in VKSwapChain.cpp
-        # with a fractional phase accumulator when LsfgMultiplier >= 100 (125 = 1.25x, 150 = 1.5x, 175 = 1.75x)
         target_extra = "const u32 extra = std::max<u32>(GSConfig.LsfgMultiplier, 2u) - 1u;"
         if target_extra in code and "s_lsfg_frac_phase" not in code:
             replacement_extra = """static float s_lsfg_frac_phase = 0.0f;
@@ -57,21 +56,43 @@ for root, _, files in os.walk("src/pcsx2"):
             open(path, "w", encoding="utf-8").write(code)
             cpp_hits.append(path)
 
-# 2. Patch Android Settings UI ("Generated Frames") to offer 125 (x1.25), 150 (x1.5), 175 (x1.75), 2 (x2), 3 (x3), 4 (x4)
+# ==============================================================================
+# PART 2: Android Settings UI ("Generated Frames")
+# ==============================================================================
 JAVA = Path("src/platforms/android/app/src/main")
 for kt in JAVA.rglob("*.kt"):
     code = kt.read_text(encoding="utf-8")
     orig = code
 
-    if "Generated Frames" in code or ("LsfgMultiplier" in code and ('"x2"' in code or "listOf(2" in code)):
+    if "Generated Frames" in code or "lsfg" in code.lower():
+        # Pattern A: listOf(2, 3, 4) or arrayOf(2, 3, 4)
         code = re.sub(
-            r'listOf\(\s*2\s*,\s*3\s*,\s*4\s*\)',
+            r'\b(listOf|arrayOf)\(\s*2\s*,\s*3\s*,\s*4\s*\)',
+            r'\g<1>(125, 150, 175, 2, 3, 4)',
+            code,
+        )
+        # Pattern B: (2..4) range
+        code = re.sub(
+            r'\(\s*2\s*\.\.\s*4\s*\)',
             'listOf(125, 150, 175, 2, 3, 4)',
             code,
         )
+        # Pattern C: listOf(2 to "x2", 3 to "x3", 4 to "x4")
+        code = re.sub(
+            r'2\s+to\s+"x2"\s*,\s*3\s+to\s+"x3"\s*,\s*4\s+to\s+"x4"',
+            '125 to "x1.25", 150 to "x1.5", 175 to "x1.75", 2 to "x2", 3 to "x3", 4 to "x4"',
+            code,
+        )
+        # Format label for numeric items
         code = re.sub(
             r'"x\$\{(\w+)\}"',
             r'"x${when (\g<1>) { 125 -> "1.25"; 150 -> "1.5"; 175 -> "1.75"; else -> \g<1>.toString() }}"',
+            code,
+        )
+        # Widen coerceIn(2, 4) if present on the slider/preference state
+        code = re.sub(
+            r'\.coerceIn\(\s*2\s*,\s*4\s*\)',
+            '.coerceIn(2, 250)',
             code,
         )
 
@@ -85,3 +106,16 @@ for p in cpp_hits:
 print(f"[LSFG-Core+Menu] Patched Kotlin files ({len(kt_hits)}):")
 for p in kt_hits:
     print(f"  - {p}")
+
+# Print exact UI block around "Generated Frames" so we can verify or refine immediately
+for res_or_kt in list(JAVA.rglob("*.kt")) + list(JAVA.rglob("*.xml")):
+    txt = res_or_kt.read_text(encoding="utf-8", errors="ignore")
+    if "Generated Frames" in txt or "generated_frames" in txt:
+        lines = txt.splitlines()
+        for idx, line in enumerate(lines):
+            if "Generated Frames" in line or "generated_frames" in line:
+                start = max(0, idx - 3)
+                end = min(len(lines), idx + 25)
+                print(f"[LSFG-UI-Context] {res_or_kt}:{idx+1}")
+                for lno in range(start, end):
+                    print(f"  {lno+1}: {lines[lno]}")
