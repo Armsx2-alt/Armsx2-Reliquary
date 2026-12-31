@@ -5,8 +5,8 @@ Adaptive Timing & Telemetry-Driven Hardware Download Mode:
    Defaults Instant VU1 (vu1Instant) and mVU Flag Hack (vuFlagHack) to OFF for accurate PS2 timing,
    while keeping MTVU, Wait Loop Detection, and INTC Spin Detection ON.
 2. In GSRendererHW.cpp:
-   Tracks live GS readback bursts per second; dynamically switches HardwareDownloadMode to
-   Unsynchronized during heavy 2D readback storms (e.g. PlayOnline Viewer) and restores Accurate
+   Tracks live GS readback bursts per second; dynamically switches HWDownloadMode to
+   Unsynchronized during heavy 2D readback storms (e.g. PlayOnline Viewer) and restores Enabled
    when normal 3D rendering resumes.
 """
 import os
@@ -68,13 +68,12 @@ static bool Reliquary_IsAllBigCoreTiming()
             print(f"[AdaptiveTiming] Patched speedhack defaults in {path}")
             cfg_patched += 1
 
-# 2. Patch GSRendererHW.cpp with self-contained static declarations
+# 2. Patch GSRendererHW.cpp with self-contained static declarations using GSConfig.HWDownloadMode
 gs_hw = Path("src/pcsx2/GS/Renderers/HW/GSRendererHW.cpp")
 if gs_hw.is_file():
     code = gs_hw.read_text(encoding="utf-8")
     orig = code
 
-    # Declare atomic readback counter right above GSRendererHW::Draw()
     draw_fn_pat = re.compile(r'(void\s+GSRendererHW::Draw\s*\(\s*\)\s*\{)')
     if draw_fn_pat.search(code) and "s_reliquary_readbacks_window" not in code:
         code = draw_fn_pat.sub(
@@ -83,7 +82,6 @@ if gs_hw.is_file():
             count=1,
         )
 
-    # Increment readback counter inside GSRendererHW::Read(...) regardless of exact parameter names
     read_fn_pat = re.compile(r'(void\s+GSRendererHW::Read\s*\([^)]+\)\s*\{)')
     if read_fn_pat.search(code) and "s_reliquary_readbacks_window++;" not in code:
         code = read_fn_pat.sub(
@@ -92,7 +90,6 @@ if gs_hw.is_file():
             count=1,
         )
 
-    # Declare local static state inside Draw() right before hash_cache_usage
     draw_hook = "const u64 hash_cache_usage = g_texture_cache->GetHashCacheMemoryUsage();"
     if draw_hook in code and "s_reliquary_frame_counter" not in code:
         adaptive_dl = """static u32 s_reliquary_frame_counter = 0;
@@ -106,18 +103,18 @@ if gs_hw.is_file():
 
 \t\tif (!s_reliquary_auto_unsync &&
 \t\t    rb_per_sec > 18 &&
-\t\t    GSConfig.HardwareDownloadMode == GSHardwareDownloadMode::Enabled)
+\t\t    GSConfig.HWDownloadMode == GSHardwareDownloadMode::Enabled)
 \t\t{
-\t\t\ts_reliquary_saved_dl_mode = GSConfig.HardwareDownloadMode;
-\t\t\tGSConfig.HardwareDownloadMode = GSHardwareDownloadMode::Unsynchronized;
+\t\t\ts_reliquary_saved_dl_mode = GSConfig.HWDownloadMode;
+\t\t\tGSConfig.HWDownloadMode = GSHardwareDownloadMode::Unsynchronized;
 \t\t\ts_reliquary_auto_unsync = true;
-\t\t\tConsole.WriteLn("[AdaptiveGS] Readback storm (%u/s) -> HardwareDownloadMode=Unsynchronized", rb_per_sec);
+\t\t\tConsole.WriteLn("[AdaptiveGS] Readback storm (%u/s) -> HWDownloadMode=Unsynchronized", rb_per_sec);
 \t\t}
 \t\telse if (s_reliquary_auto_unsync && rb_per_sec <= 6)
 \t\t{
-\t\t\tGSConfig.HardwareDownloadMode = s_reliquary_saved_dl_mode;
+\t\t\tGSConfig.HWDownloadMode = s_reliquary_saved_dl_mode;
 \t\t\ts_reliquary_auto_unsync = false;
-\t\t\tConsole.WriteLn("[AdaptiveGS] Readbacks settled (%u/s) -> Restored HardwareDownloadMode", rb_per_sec);
+\t\t\tConsole.WriteLn("[AdaptiveGS] Readbacks settled (%u/s) -> Restored HWDownloadMode", rb_per_sec);
 \t\t}
 \t}
 
