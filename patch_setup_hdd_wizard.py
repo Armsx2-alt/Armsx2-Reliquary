@@ -181,3 +181,45 @@ if "promptSetupHddWizardIfNeeded" not in code:
 
     main.write_text(code, encoding="utf-8")
     print("[SetupHDD] Added .raw/.img/.vhd sparse HDD setup dialog and CREATE HDD pill to Main.kt")
+
+# --- Hook "Create / Format Custom HDD Image" button into Settings -> App -> Virtual hard disk ---
+from pathlib import Path
+import re
+
+UI_DIR = Path("src/platforms/android/app/src/main/java/com/armsx2/ui")
+
+SETTINGS_BUTTON_CODE = '''
+                    androidx.compose.material3.OutlinedButton(
+                        onClick = {
+                            com.armsx2.ReliquaryHddWizard.launch(context)
+                        },
+                        modifier = androidx.compose.ui.Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 6.dp)
+                    ) {
+                        androidx.compose.material3.Text("Create / Format Custom HDD Image (Wizard)")
+                    }
+'''
+
+for kt in UI_DIR.rglob("*.kt"):
+    code = kt.read_text(encoding="utf-8")
+    if "Enable DEV9 Virtual HDD" in code and "ReliquaryHddWizard" not in code:
+        # Insert right after the "Reset" button / description block in Virtual hard disk
+        updated, count = re.subn(
+            r'(Saved here, so it won\'t reset on reboot\.[^\n]*\n\s*\))',
+            r'\1\n' + SETTINGS_BUTTON_CODE,
+            code,
+            count=1,
+        )
+        if count == 0:
+            # Fallback: insert right after "Enable DEV9 Virtual HDD" switch block
+            updated, count = re.subn(
+                r'("Enable DEV9 Virtual HDD"[^\n]*\n)',
+                r'\1' + SETTINGS_BUTTON_CODE,
+                code,
+                count=1,
+            )
+        if count > 0:
+            kt.write_text(updated, encoding="utf-8")
+            print(f"[HddWizard] Added wizard button to Virtual hard disk panel in {kt}")
+
