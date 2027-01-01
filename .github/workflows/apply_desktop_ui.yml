@@ -1,0 +1,189 @@
+name: Apply PCSX2 Desktop UI & Reliquary Storage Menu
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  update-ui:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Update Color.kt, Type.kt, ArmsComponents.kt & HomeScreen.kt
+        run: |
+          python3 - << 'PY'
+          import re
+          from pathlib import Path
+
+          UI = Path("src/platforms/android/app/src/main/java/com/armsx2/ui")
+
+          # 1. PCSX2 Qt Dark Fusion Color.kt
+          (UI / "theme/Color.kt").write_text('''package com.armsx2.ui.theme
+
+          import androidx.compose.ui.graphics.Color
+
+          val ArmsBlue = Color(0xFF3B82F6)
+          val ArmsBlueBright = Color(0xFF60A5FA)
+          val ArmsCyan = Color(0xFF38BDF8)
+          val ArmsViolet = Color(0xFF818CF8)
+
+          val NightBackground = Color(0xFF14171D)
+          val NightSurface = Color(0xFF1C2029)
+          val NightSurfaceRaised = Color(0xFF252B37)
+          val NightOutline = Color(0xFF343D4E)
+          val NightText = Color(0xFFF1F5F9)
+          val NightTextMuted = Color(0xFF94A3B8)
+
+          val DayBackground = Color(0xFFF1F5F9)
+          val DaySurface = Color(0xFFFFFFFF)
+          val DaySurfaceRaised = Color(0xFFE2E8F0)
+          val DayOutline = Color(0xFFCBD5E1)
+          val DayText = Color(0xFF0F172A)
+          val DayTextMuted = Color(0xFF475569)
+
+          val Success = Color(0xFF3DDC84)
+          val Warning = Color(0xFFF59E0B)
+          val Danger = Color(0xFFEF4444)
+          '''.replace("\n          ", "\n"), encoding="utf-8")
+
+          # 2. Compact PCSX2 Desktop Type.kt
+          (UI / "theme/Type.kt").write_text('''package com.armsx2.ui.theme
+
+          import androidx.compose.material3.Typography
+          import androidx.compose.ui.text.TextStyle
+          import androidx.compose.ui.text.font.FontWeight
+          import androidx.compose.ui.unit.sp
+
+          val ArmsTypography = Typography(
+              displayLarge = TextStyle(fontSize = 28.sp, lineHeight = 34.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.4).sp),
+              headlineLarge = TextStyle(fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.2).sp),
+              headlineMedium = TextStyle(fontSize = 19.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold),
+              headlineSmall = TextStyle(fontSize = 16.sp, lineHeight = 21.sp, fontWeight = FontWeight.SemiBold),
+              titleLarge = TextStyle(fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold),
+              titleMedium = TextStyle(fontSize = 14.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold),
+              titleSmall = TextStyle(fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium),
+              bodyLarge = TextStyle(fontSize = 14.sp, lineHeight = 19.sp, fontWeight = FontWeight.Normal),
+              bodyMedium = TextStyle(fontSize = 13.sp, lineHeight = 17.sp, fontWeight = FontWeight.Normal),
+              bodySmall = TextStyle(fontSize = 11.sp, lineHeight = 15.sp, fontWeight = FontWeight.Normal),
+              labelLarge = TextStyle(fontSize = 13.sp, lineHeight = 17.sp, fontWeight = FontWeight.SemiBold),
+              labelMedium = TextStyle(fontSize = 11.sp, lineHeight = 14.sp, fontWeight = FontWeight.SemiBold),
+              labelSmall = TextStyle(fontSize = 10.sp, lineHeight = 13.sp, fontWeight = FontWeight.Medium),
+          )
+          '''.replace("\n          ", "\n"), encoding="utf-8")
+
+          # 3. ArmsComponents.kt: swap savetowerforeground -> reliquary_droid_logo & sharpen desktop panels
+          ac_path = UI / "common/ArmsComponents.kt"
+          ac = ac_path.read_text(encoding="utf-8")
+          ac = ac.replace("R.drawable.savetowerforeground", "R.drawable.reliquary_droid_logo")
+          ac = ac.replace(".clip(CircleShape),", ".clip(RoundedCornerShape(8.dp)),", 1)
+          ac = ac.replace("shape = RoundedCornerShape(26.dp),", "shape = RoundedCornerShape(8.dp),")
+          ac = ac.replace("val panelShape = RoundedCornerShape(28.dp)", "val panelShape = RoundedCornerShape(8.dp)")
+          ac_path.write_text(ac, encoding="utf-8")
+
+          # 4. HomeScreen.kt: add PCSX2 Desktop Menu Strip (System | HDD / USB | DEV9 Log | View)
+          hs_path = UI / "home/HomeScreen.kt"
+          hs = hs_path.read_text(encoding="utf-8")
+          if "Pcsx2DesktopMenuStrip" not in hs:
+              hs = hs.replace(
+                  "LibraryItem.Toolbar -> item(span = { GridItemSpan(maxLineSpan) }) { libraryToolbar(false) }",
+                  """LibraryItem.Toolbar -> item(span = { GridItemSpan(maxLineSpan) }) {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                libraryToolbar(false)
+                                Pcsx2DesktopMenuStrip(
+                                    onSystem = onOpenMenu,
+                                    onStorage = { com.armsx2.ReliquaryStorageMenu.show(context) },
+                                    onLog = {
+                                        runCatching {
+                                            context.startActivity(
+                                                android.content.Intent(context, com.armsx2.LogActivity::class.java)
+                                            )
+                                        }
+                                    },
+                                    onToggleView = { viewModel.toggleLayout() },
+                                    layoutLabel = state.layout.name,
+                                )
+                            }
+                        }""",
+                  1,
+              )
+              strip_fn = """
+          @Composable
+          private fun Pcsx2DesktopMenuStrip(
+              onSystem: () -> Unit,
+              onStorage: () -> Unit,
+              onLog: () -> Unit,
+              onToggleView: () -> Unit,
+              layoutLabel: String,
+          ) {
+              Surface(
+                  modifier = Modifier.fillMaxWidth(),
+                  shape = RoundedCornerShape(6.dp),
+                  color = MaterialTheme.colorScheme.surface,
+                  border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+              ) {
+                  Row(
+                      modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp),
+                      horizontalArrangement = Arrangement.spacedBy(6.dp),
+                      verticalAlignment = Alignment.CenterVertically,
+                  ) {
+                      DesktopMenuChip("System", onSystem, Modifier.weight(1f))
+                      DesktopMenuChip("HDD / USB", onStorage, Modifier.weight(1.15f), accent = true)
+                      DesktopMenuChip("DEV9 Log", onLog, Modifier.weight(1f))
+                      DesktopMenuChip("View: $layoutLabel", onToggleView, Modifier.weight(1.15f))
+                  }
+              }
+          }
+
+          @Composable
+          private fun DesktopMenuChip(
+              label: String,
+              onClick: () -> Unit,
+              modifier: Modifier = Modifier,
+              accent: Boolean = false,
+          ) {
+              val bg = if (accent) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                       else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+              val border = if (accent) MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
+                           else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+              val fg = if (accent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+              Surface(
+                  onClick = onClick,
+                  modifier = modifier.height(30.dp),
+                  shape = RoundedCornerShape(5.dp),
+                  color = bg,
+                  border = BorderStroke(1.dp, border),
+              ) {
+                  Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 6.dp)) {
+                      Text(
+                          text = label,
+                          color = fg,
+                          style = MaterialTheme.typography.labelMedium,
+                          fontWeight = FontWeight.SemiBold,
+                          maxLines = 1,
+                          softWrap = false,
+                          overflow = TextOverflow.Ellipsis,
+                      )
+                  }
+              }
+          }
+          """.replace("\n          ", "\n")
+              hs = hs.replace("private enum class EmptyLibraryReason", strip_fn + "\nprivate enum class EmptyLibraryReason", 1)
+              hs = hs.replace("shape = RoundedCornerShape(15.dp),", "shape = RoundedCornerShape(8.dp),")
+              hs_path.write_text(hs, encoding="utf-8")
+
+          print("Desktop UI files updated successfully.")
+          PY
+
+      - name: Commit and push UI changes
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@https://github.com"
+          git add src/platforms/android/app/src/main/java/com/armsx2/ui
+          if ! git diff --cached --quiet; then
+            git commit -m "Apply PCSX2 Qt desktop UI, Droid logo, and Storage menu bar"
+            git push origin HEAD:main
+          fi
