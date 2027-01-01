@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-Replaces BootSplashActivity's cold-boot monolith screen with a PS1-inspired,
-futuristic Android 'Droid' startup sequence for Armsx2-Reliquary.
+Overlays a PS1-inspired, futuristic Android 'Droid' startup sequence with synthesized
+audio on BootSplashActivity's window without altering BootSplashActivity's internal state.
 """
 import re
 from pathlib import Path
@@ -54,9 +54,9 @@ for xml in RES.rglob("*.xml"):
     if code != orig:
         xml.write_text(code, encoding="utf-8")
 
-# 2. Find BootSplashActivity.kt (and/or Monolith composable) and replace its cold-boot intro
-DROID_VIEW_BUILDER = '''
-private fun buildDroidStartupView(ctx: android.content.Context, onDone: () -> Unit): android.view.View {
+# 2. Attach Droid startup overlay onto BootSplashActivity window safely via addContentView
+DROID_OVERLAY_HELPER = '''
+private fun attachDroidStartupOverlay() {
     Thread {
         try {
             val sampleRate = 22050
@@ -103,23 +103,23 @@ private fun buildDroidStartupView(ctx: android.content.Context, onDone: () -> Un
         }
     }.start()
 
-    val density = ctx.resources.displayMetrics.density
-    val root = android.widget.FrameLayout(ctx).apply {
+    val density = resources.displayMetrics.density
+    val root = android.widget.FrameLayout(this).apply {
         setBackgroundColor(0xFF05080F.toInt())
-        setOnClickListener { onDone() }
+        elevation = 999f
     }
-    val box = android.widget.LinearLayout(ctx).apply {
+    val box = android.widget.LinearLayout(this).apply {
         orientation = android.widget.LinearLayout.VERTICAL
         gravity = android.view.Gravity.CENTER
     }
-    val logo = android.widget.ImageView(ctx).apply {
+    val logo = android.widget.ImageView(this).apply {
         setImageResource(com.armsx2.R.drawable.reliquary_droid_logo)
         scaleX = 0.35f
         scaleY = 0.35f
         alpha = 0f
         rotation = -45f
     }
-    val title = android.widget.TextView(ctx).apply {
+    val title = android.widget.TextView(this).apply {
         text = "ARMSX2-RELIQUARY"
         setTextColor(0xFF3DDC84.toInt())
         textSize = 22f
@@ -129,7 +129,7 @@ private fun buildDroidStartupView(ctx: android.content.Context, onDone: () -> Un
         alpha = 0f
         setPadding(0, (24 * density).toInt(), 0, (6 * density).toInt())
     }
-    val sub = android.widget.TextView(ctx).apply {
+    val sub = android.widget.TextView(this).apply {
         text = "DROID CORE // INITIALIZED"
         setTextColor(0xFF38BDF8.toInt())
         textSize = 11f
@@ -150,49 +150,40 @@ private fun buildDroidStartupView(ctx: android.content.Context, onDone: () -> Un
             android.view.Gravity.CENTER
         )
     )
+    addContentView(
+        root,
+        android.view.ViewGroup.LayoutParams(
+            android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+            android.view.ViewGroup.LayoutParams.MATCH_PARENT
+        )
+    )
+    val dismiss = Runnable {
+        root.animate().alpha(0f).setDuration(250L).withEndAction {
+            (root.parent as? android.view.ViewGroup)?.removeView(root)
+        }.start()
+    }
+    root.setOnClickListener { dismiss.run() }
     logo.animate().alpha(1f).scaleX(1f).scaleY(1f).rotation(0f)
         .setDuration(750L)
         .setInterpolator(android.view.animation.OvershootInterpolator(1.2f))
         .start()
     title.animate().alpha(1f).setStartDelay(650L).setDuration(550L).start()
     sub.animate().alpha(0.9f).setStartDelay(900L).setDuration(450L).start()
-    root.postDelayed({ onDone() }, 2300L)
-    return root
+    root.postDelayed(dismiss, 2200L)
 }
 '''
 
-patched_splash = False
 for kt in JAVA.rglob("*BootSplash*.kt"):
     code = kt.read_text(encoding="utf-8")
-    print(f"[DroidStartup] Inspecting {kt}:")
-    for idx, line in enumerate(code.splitlines()):
-        print(f"  {idx+1}: {line}")
-
-    if "setContent" in code and "buildDroidStartupView" not in code:
-        # Replace setContent { ... } in BootSplashActivity with setContentView(buildDroidStartupView(this) { finish()/launch })
-        sc_idx = code.find("setContent")
-        brace_start = code.find("{", sc_idx)
-        depth = 0
-        end_idx = -1
-        for pos in range(brace_start, len(code)):
-            if code[pos] == "{":
-                depth += 1
-            elif code[pos] == "}":
-                depth -= 1
-                if depth == 0:
-                    end_idx = pos
-                    break
-        if end_idx != -1:
-            inner = code[brace_start + 1:end_idx]
-            # Extract the completion callback inside BootSplashActivity (e.g., proceed() / launchMain() / finish())
-            cb_match = re.search(r'\b(proceed|launchMain|navigateToMain|goToMain|finishAndLaunch|onFinished|done)\s*\(\s*\)', inner)
-            cb_call = f"{cb_match.group(1)}()" if cb_match else "startActivity(android.content.Intent(this, Main::class.java)); finish()"
-            replacement = f"setContentView(buildDroidStartupView(this) {{ {cb_call} }})"
-            last_brace = code.rfind("}")
-            code = code[:sc_idx] + replacement + code[end_idx + 1:last_brace] + DROID_VIEW_BUILDER + "\n}\n"
+    if "attachDroidStartupOverlay" not in code:
+        last_brace = code.rfind("}")
+        if last_brace != -1:
+            code = code[:last_brace] + DROID_OVERLAY_HELPER + "\n}\n"
+            code = re.sub(
+                r'(super\.onCreate\([^)]*\))',
+                r'\1\n        attachDroidStartupOverlay()',
+                code,
+                count=1,
+            )
             kt.write_text(code, encoding="utf-8")
-            print(f"[DroidStartup] Replaced BootSplashActivity setContent in {kt} (callback: {cb_call})")
-            patched_splash = True
-
-if not patched_splash:
-    print("[DroidStartup] WARNING: BootSplashActivity setContent not matched; check printed lines above.")
+            print(f"[DroidStartup] Attached Droid startup overlay to {kt}")
