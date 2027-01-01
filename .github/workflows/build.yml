@@ -66,6 +66,7 @@ jobs:
               python3 patch_droid_startup.py
               python3 patch_droid_startup.py
               python3 patch_usb_keyboard_pill.py
+              python3 patch_discord_appid.py
 
       - name: Check Discord SDK hooks
         run: |
