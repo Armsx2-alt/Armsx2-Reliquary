@@ -50,7 +50,7 @@ jobs:
                   "${DISCORD_SDK_DIR}/lib/${ANDROID_ABI}",
               )
               cmake_path.write_text(cmake, encoding="utf-8")
-
+          libs/discord_partner_sdk.aar
           if gradle_path.exists():
               gradle = gradle_path.read_text(encoding="utf-8")
               print("=== build.gradle.kts Discord lines (BEFORE) ===")
@@ -58,19 +58,24 @@ jobs:
                   if "discord" in line.lower():
                       print(f"{i}: {line}")
 
-              # Ensure local libs/discord_partner_sdk.aar is always included if present
+                            # Ensure local libs/discord_partner_sdk.aar is always included if present
+              gradle = gradle.replace(
+                  'fileTree(dir = "libs", include = listOf("*.jar", "*.aar"))',
+                  'fileTree(mapOf("dir" to "libs", "include" to listOf("*.jar", "*.aar")))',
+              )
               if "discord_partner_sdk.aar" in gradle:
                   gradle = re.sub(
                       r'fileTree\(dir\s*=\s*"libs"[^)]*\)',
-                      'fileTree(dir = "libs", include = listOf("*.jar", "*.aar"))',
+                      'fileTree(mapOf("dir" to "libs", "include" to listOf("*.jar", "*.aar")))',
                       gradle,
                   )
-              elif "dependencies {" in gradle:
+              elif "dependencies {" in gradle and 'mapOf("dir" to "libs"' not in gradle:
                   gradle = gradle.replace(
                       "dependencies {",
-                      'dependencies {\n    implementation(fileTree(dir = "libs", include = listOf("*.jar", "*.aar")))',
+                      'dependencies {\n    implementation(fileTree(mapOf("dir" to "libs", "include" to listOf("*.jar", "*.aar"))))',
                       1,
                   )
+
               gradle_path.write_text(gradle, encoding="utf-8")
 
           # Write gradle.properties & local.properties defaults pointing to workspace discord-sdk
