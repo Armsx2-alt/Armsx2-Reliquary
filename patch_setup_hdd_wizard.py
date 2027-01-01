@@ -223,3 +223,172 @@ for kt in UI_DIR.rglob("*.kt"):
             kt.write_text(updated, encoding="utf-8")
             print(f"[HddWizard] Added wizard button to Virtual hard disk panel in {kt}")
 
+    private fun buildHddImage(
+        folderPath: String,
+        fileName: String,
+        sizeGiB: Long,
+        sparse: Boolean,
+        formatApa: Boolean,
+        overwrite: Boolean
+    ): Result<String> = runCatching {
+        val dir = File(folderPath)
+        if (!dir.exists() && !dir.mkdirs()) {
+            throw IllegalStateException("Cannot create folder: $folderPath")
+        }
+        val outFile = File(dir, fileName)
+        if (outFile.exists() && !overwrite) {
+            throw IllegalStateException("File already exists (enable Overwrite to replace):\\n${outFile.absolutePath}")
+        }
+        if (outFile.exists()) {
+            outFile.delete()
+        }
+
+        val totalBytes = sizeGiB * 1024L * 1024L * 1024L
+        RandomAccessFile(outFile, "rw").use { raf ->
+            if (sparse) {
+                raf.setLength(totalBytes)
+                raf.seek(totalBytes - 512L)
+                raf.write(ByteArray(512))
+            } else {
+                raf.setLength(totalBytes)
+                val chunk = ByteArray(1024 * 1024)
+                var written = 0L
+                raf.seek(0L)
+                while (written < totalBytes) {
+                    val toWrite = minOf(chunk.size.toLong(), totalBytes - written).toInt()
+                    raf.write(chunk, 0, toWrite)
+                    written += toWrite
+                }
+            }
+
+            if (formatApa) {
+                writeMinimalApaHeader(raf, totalBytes)
+            }
+        }
+        outFile.absolutePath
+    }
+
+    private fun writeMinimalApaHeader(raf: RandomAccessFile, totalBytes: Long) {
+        val totalSectors = (totalBytes / 512L).toInt()
+        data class PartSpec(val name: String, val sector: Int, val lengthSectors: Int, val type: Int)
+
+        val parts = listOf(
+            PartSpec("__mbr", 0, 262144, 0x0001),
+            PartSpec("__net", 262144, 262144, 0x0100),
+            PartSpec("__system", 524288, 524288, 0x0100),
+            PartSpec("__sysconf", 1048576, 524288, 0x0100),
+            PartSpec("__common", 1572864, 1048576, 0x0100)
+        ).filter { it.sector + it.lengthSectors <= totalSectors }
+
+        for (i in parts.indices) {
+            val p = parts[i]
+            val nextSector = if (i + 1 < parts.size) parts[i + 1].sector else 0
+            val prevSector = if (i > 0) parts[i - 1].sector else (parts.lastOrNull()?.sector ?: 0)
+
+            val hdr = ByteBuffer.allocate(1024).order(ByteOrder.LITTLE_ENDIAN)
+            hdr.putInt(0, 0)
+            hdr.putInt(4, 0x00415041)
+            hdr.putInt(8, nextSector)
+            hdr.putInt(12, prevSector)
+            val idBytes = p.name.toByteArray(Charsets.US_ASCII)
+            for (b in idBytes.indices) {
+                if (b < 32) hdr.put(16 + b, idBytes[b])
+            }
+            hdr.putInt(0x50, p.sector)
+            hdr.putInt(0x54, p.lengthSectors)
+            hdr.putShort(0x58, p.type.toShort())
+            hdr.putShort(0x5A, 0)
+
+            var sum = 0
+            for (off in 4 until 1024 step 4) {
+                sum += hdr.getInt(off)
+            }
+            hdr.putInt(0, sum)
+
+            raf.seek(p.sector.toLong() * 512L)
+            raf.write(hdr.array())
+        }
+    }
+
+    private fun iniCandidates(): List<File> = listOf(
+        File("/storage/emulated/0/Android/ArmReliquary/inis/PCSX2.ini"),
+        File("/storage/emulated/0/Android/Arms2nightly/inis/PCSX2.ini")
+    )
+
+    private fun readCurrentHddPath(): String? {
+        val ini = iniCandidates().firstOrNull { it.exists() && it.canRead() } ?: return null
+        val line = ini.readLines().firstOrNull { it.trim().startsWith("HddFile") } ?: return null
+        val value = line.substringAfter("=", "").trim()
+        return value.takeIf { it.isNotEmpty() }
+    }
+
+    private fun updateIniHddPath(fullPath: String) {
+        for (ini in iniCandidates()) {
+            if (!ini.exists() || !ini.canWrite()) continue
+            val lines = ini.readLines().toMutableList()
+            var inDev9 = false
+            var foundEnable = false
+            var foundFile = false
+            for (i in lines.indices) {
+                val trimmed = lines[i].trim()
+                if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+                    inDev9 = trimmed.equals("[DEV9/Hdd]", ignoreCase = true)
+                } else if (inDev9 && trimmed.startsWith("HddEnable")) {
+                    lines[i] = "HddEnable = true"
+                    foundEnable = true
+                } else if (inDev9 && trimmed.startsWith("HddFile")) {
+                    lines[i] = "HddFile = $fullPath"
+                    foundFile = true
+                }
+            }
+            if (!foundEnable || !foundFile) {
+                lines.add("")
+                lines.add("[DEV9/Hdd]")
+                if (!foundEnable) lines.add("HddEnable = true")
+                if (!foundFile) lines.add("HddFile = $fullPath")
+            }
+            ini.writeText(lines.joinToString("\n") + "\n")
+        }
+    }
+}
+'''
+
+(PKG_DIR / "ReliquaryHddWizard.kt").write_text(WIZARD_KT, encoding="utf-8")
+
+SETTINGS_BUTTON_CODE = '''
+                    androidx.compose.material3.OutlinedButton(
+                        onClick = {
+                            com.armsx2.ReliquaryHddWizard.launch(context)
+                        },
+                        modifier = androidx.compose.ui.Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 6.dp)
+                    ) {
+                        androidx.compose.material3.Text("Create / Format Custom HDD Image (Wizard)")
+                    }
+'''
+
+patched_ui = 0
+for kt in UI_DIR.rglob("*.kt"):
+    code = kt.read_text(encoding="utf-8")
+    if "Enable DEV9 Virtual HDD" in code and "ReliquaryHddWizard" not in code:
+        updated, count = re.subn(
+            r"(Saved here, so it won't reset on reboot\.[^\n]*\n\s*\))",
+            r"\1\n" + SETTINGS_BUTTON_CODE,
+            code,
+            count=1,
+        )
+        if count == 0:
+            updated, count = re.subn(
+                r'("Enable DEV9 Virtual HDD"[^\n]*\n)',
+                r"\1" + SETTINGS_BUTTON_CODE,
+                code,
+                count=1,
+            )
+        if count > 0:
+            kt.write_text(updated, encoding="utf-8")
+            print(f"[HddWizard] Added wizard button to Virtual hard disk panel in {kt}")
+            patched_ui += 1
+
+print(f"[HddWizard] Complete (UI files patched: {patched_ui})")
+
