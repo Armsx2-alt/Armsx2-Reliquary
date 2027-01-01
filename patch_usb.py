@@ -153,7 +153,6 @@ for fpath in glob.glob("src/platforms/android/app/src/main/java/**/*.kt", recurs
     )
     open(fpath, "w", encoding="utf-8").write(code)
     print(f"Patched {fpath} with Virtual USB toggle button")
-
 # Add at the bottom of patch_usb.py so C++ USB Mass Storage prefers Usb.fat32
 from pathlib import Path
 
@@ -162,9 +161,8 @@ for cpp in Path("src/pcsx2").rglob("*.cpp"):
     if "fat32.img" in text and "Usb.fat32" not in text:
         updated = text.replace(
             '"/storage/emulated/0/Android/ArmReliquary/hostfs/fat32.img"',
-            '(std::filesystem::exists("/storage/emulated/0/Android/ArmReliquary/hostfs/Usb.fat32") ? "/storage/emulated/0/Android/ArmReliquary/hostfs/Usb.fat32" : "/storage/emulated/0/Android/ArmReliquary/hostfs/fat32.img")',
+            '(access("/storage/emulated/0/Android/ArmReliquary/hostfs/Usb.fat32", F_OK) == 0 ? "/storage/emulated/0/Android/ArmReliquary/hostfs/Usb.fat32" : "/storage/emulated/0/Android/ArmReliquary/hostfs/fat32.img")',
         )
         if updated != text:
             cpp.write_text(updated, encoding="utf-8")
             print(f"[USB] Updated C++ USB path to prefer Usb.fat32 in {cpp}")
-
