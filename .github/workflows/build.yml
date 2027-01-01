@@ -17,8 +17,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: ARMSX2/ARMSX2
-          ref: 8eb38b7168cc6704c63cd407e450f3fa48420a79
-
+          ref: 68122704675408fcfb932126f91aada0998003a9
           path: src
           fetch-depth: 0
 
@@ -66,7 +65,6 @@ jobs:
               python3 "$script" || echo "::warning file=$script::[PATCH-WARN] $script failed"
             fi
           done
-
 
       - name: Fetch Discord Social SDK
         uses: actions/checkout@v4
