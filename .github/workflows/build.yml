@@ -29,6 +29,7 @@ jobs:
 
           # 1. Core System, PiP, MagicGate & Benchmark Spoof
           python3 patch_armsx2.py
+          python3 patch_fix_pip.py
           python3 patch_mc_magicgate.py
           python3 patch_benchmark_spoof.py
           python3 patch_utility_discs.py
