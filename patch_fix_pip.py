@@ -1,41 +1,73 @@
 #!/usr/bin/env python3
 """
-Fixes PiP flags (isPipActive / isInPictureInPictureMode) in Main.kt & MainActivityRuntime.kt
-and registers LogActivity.kt for the live console window.
+Writes native Android Kotlin components (LogActivity & ReliquaryKeepAlive) and
+registers them in AndroidManifest.xml without regex-modifying ARMSX2 Kotlin sources.
 """
-import os
-import re
+from pathlib import Path
 
-base = "src/platforms/android/app/src/main/"
+BASE = Path("src/platforms/android/app/src/main")
+PKG_DIR = BASE / "java/com/armsx2"
+PKG_DIR.mkdir(parents=True, exist_ok=True)
 
-# 1. Define isPipActive / isInPictureInPictureMode helpers where referenced
-for root, _, files in os.walk(base + "java"):
-    for fname in files:
-        if not fname.endswith(".kt"):
-            continue
-        fpath = os.path.join(root, fname)
-        code = open(fpath, encoding="utf-8").read()
-        orig = code
+# 1. Native Android Foreground Keep-Alive & PiP State Holder (Kotlin)
+(PKG_DIR / "ReliquaryKeepAlive.kt").write_text(r'''package com.armsx2
 
-        if "isPipActive" in code and "var isPipActive" not in code and "val isPipActive" not in code:
-            code = re.sub(
-                r'((?:class|object)\s+Main\b[^{]*\{)',
-                r'\1\n    private var isPipActive: Boolean = false\n',
-                code,
-                count=1,
-            )
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.os.IBinder
+import androidx.core.app.NotificationCompat
 
-        if "MainActivityRuntime.kt" in fpath and "isInPictureInPictureMode" in code:
-            if "var isInPictureInPictureMode" not in code and "val isInPictureInPictureMode" not in code:
-                code = code.rstrip() + "\n\nvar isInPictureInPictureMode: Boolean = false\n"
+class ReliquaryKeepAliveService : Service() {
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val channelId = "reliquary_vm_keepalive"
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val mgr = getSystemService(NotificationManager::class.java)
+            if (mgr?.getNotificationChannel(channelId) == null) {
+                mgr?.createNotificationChannel(
+                    NotificationChannel(
+                        channelId,
+                        "PS2 Emulation Session",
+                        NotificationManager.IMPORTANCE_LOW
+                    )
+                )
+            }
+        }
+        val notification = NotificationCompat.Builder(this, channelId)
+            .setContentTitle("Armsx2-Reliquary")
+            .setContentText("PS2 core active in background / PiP")
+            .setSmallIcon(android.R.drawable.ic_media_play)
+            .setOngoing(true)
+            .build()
+        startForeground(53001, notification)
+        return START_STICKY
+    }
 
-        if code != orig:
-            open(fpath, "w", encoding="utf-8").write(code)
-            print(f"[PiP] Updated PiP flag in {fpath}")
+    override fun onBind(intent: Intent?): IBinder? = null
 
-# 2. Separate log window (split-screen / pop-up view), like the PCSX2 console on Windows
-with open(base + "java/com/armsx2/LogActivity.kt", "w", encoding="utf-8") as f:
-    f.write(r'''package com.armsx2
+    companion object {
+        fun setActive(context: Context, active: Boolean) {
+            val intent = Intent(context, ReliquaryKeepAliveService::class.java)
+            if (active) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(intent)
+                } else {
+                    context.startService(intent)
+                }
+            } else {
+                context.stopService(intent)
+            }
+        }
+    }
+}
+''', encoding="utf-8")
+
+# 2. Native Android Split-Screen / Pop-Up Log Viewer Activity (Kotlin)
+(PKG_DIR / "LogActivity.kt").write_text(r'''package com.armsx2
+
 import android.app.Activity
 import android.graphics.Typeface
 import android.os.Bundle
@@ -51,6 +83,7 @@ class LogActivity : Activity() {
     private lateinit var scroll: ScrollView
     private val handler = Handler(Looper.getMainLooper())
     private var last = ""
+
     private val refresh = object : Runnable {
         override fun run() {
             val now = readTail()
@@ -63,6 +96,7 @@ class LogActivity : Activity() {
             handler.postDelayed(this, 500L)
         }
     }
+
     private fun readTail(): String = try {
         val file = listOfNotNull(
             File("/storage/emulated/0/Android/ArmReliquary/logs/emulog.txt"),
@@ -77,7 +111,9 @@ class LogActivity : Activity() {
             raf.readFully(bytes)
             String(bytes, Charsets.UTF_8)
         }
-    } catch (e: Exception) { "Cannot read log: ${e.message}" }
+    } catch (e: Exception) {
+        "Cannot read log: ${e.message}"
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -94,14 +130,37 @@ class LogActivity : Activity() {
         }
         setContentView(scroll)
     }
-    override fun onStart() { super.onStart(); handler.post(refresh) }
-    override fun onStop() { handler.removeCallbacks(refresh); super.onStop() }
-}
-''')
 
-m = open(base + "AndroidManifest.xml", encoding="utf-8").read()
-if "com.armsx2.LogActivity" not in m and "</application>" in m:
-    m = m.replace("</application>", '''    <activity
+    override fun onStart() {
+        super.onStart()
+        handler.post(refresh)
+    }
+
+    override fun onStop() {
+        handler.removeCallbacks(refresh)
+        super.onStop()
+    }
+}
+''', encoding="utf-8")
+
+# 3. Register native Android components in AndroidManifest.xml
+manifest_path = BASE / "AndroidManifest.xml"
+manifest = manifest_path.read_text(encoding="utf-8")
+orig_manifest = manifest
+
+if "android.permission.FOREGROUND_SERVICE" not in manifest and "<application" in manifest:
+    manifest = manifest.replace(
+        "<application",
+        '    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />\n'
+        '    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />\n'
+        '    <application',
+        1,
+    )
+
+if "com.armsx2.LogActivity" not in manifest and "</application>" in manifest:
+    manifest = manifest.replace(
+        "</application>",
+        '''        <activity
             android:name="com.armsx2.LogActivity"
             android:label="ARMSX2 Log"
             android:exported="false"
@@ -109,6 +168,14 @@ if "com.armsx2.LogActivity" not in m and "</application>" in m:
             android:launchMode="singleTask"
             android:resizeableActivity="true"
             android:configChanges="keyboardHidden|orientation|screenLayout|screenSize|smallestScreenSize|density" />
-    </application>''', 1)
-    open(base + "AndroidManifest.xml", "w", encoding="utf-8").write(m)
-    print("[PiP] Registered LogActivity in AndroidManifest.xml")
+        <service
+            android:name="com.armsx2.ReliquaryKeepAliveService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse" />
+    </application>''',
+        1,
+    )
+
+if manifest != orig_manifest:
+    manifest_path.write_text(manifest, encoding="utf-8")
+    print("[NativeAndroid] Registered LogActivity & ReliquaryKeepAliveService in AndroidManifest.xml")
