@@ -22,10 +22,11 @@ jobs:
 
       - name: Stage Discord Social SDK for Gradle & CMake
         run: |
-          mkdir -p src/platforms/android/app/libs discord-sdk/lib/arm64-v8a
+          mkdir -p src/platforms/android/app/libs discord-sdk/arm64-v8a
           cp -f discord-sdk/*.aar src/platforms/android/app/libs/ 2>/dev/null || true
-          unzip -j -o discord-sdk/discord_partner_sdk.aar "jni/arm64-v8a/*.so" -d discord-sdk/lib/arm64-v8a/ 2>/dev/null || true
-          ls -la discord-sdk discord-sdk/lib/arm64-v8a src/platforms/android/app/libs
+          unzip -j -o discord-sdk/discord_partner_sdk.aar "jni/arm64-v8a/*.so" -d discord-sdk/arm64-v8a/ 2>/dev/null || true
+          ls -la discord-sdk discord-sdk/arm64-v8a src/platforms/android/app/libs
+
 
       - uses: actions/setup-java@v4
         with:
