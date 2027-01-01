@@ -1,0 +1,159 @@
+name: Wire Harddrive Disk Wizard & Storage Menu into HomeScreen
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  wire-wizard:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Hook HarddriveDiskWizardPanel into HomeScreen.kt & MainActivity.kt
+        run: |
+          python3 - << 'PY'
+          import re
+          from pathlib import Path
+
+          PKG = Path("src/platforms/android/app/src/main/java/com/armsx2")
+          hs_path = PKG / "ui/home/HomeScreen.kt"
+          hs = hs_path.read_text(encoding="utf-8")
+
+          # 1. Ensure showHddWizardPanel state exists in HomeScreen
+          if "showHddWizardPanel" not in hs:
+              hs = re.sub(
+                  r'(var\s+overflowMenu\s+by\s+remember\s*\{\s*mutableStateOf\(false\)\s*\})',
+                  r'\1\n    var showHddWizardPanel by remember { mutableStateOf(false) }',
+                  hs,
+                  count=1,
+              )
+
+          # 2. Ensure full-screen HarddriveDiskWizardPanel renders when showHddWizardPanel == true
+          if "HarddriveDiskWizardPanel(" not in hs:
+              hs = re.sub(
+                  r'(\n\s*CompositionLocalProvider\s*\(\s*LocalCustomCoverMap)',
+                  r'\n    if (showHddWizardPanel) {\n        HarddriveDiskWizardPanel(onBack = { showHddWizardPanel = false })\n        return\n    }\1',
+                  hs,
+                  count=1,
+              )
+
+          # 3. Insert Pcsx2DesktopMenuStrip right below libraryToolbar(...) regardless of formatting
+          if "Pcsx2DesktopMenuStrip(" not in hs:
+              hs, n = re.subn(
+                  r'(libraryToolbar\s*\([^)]*\))',
+                  r'''Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                      \1
+                      Pcsx2DesktopMenuStrip(
+                          onSystem = onOpenMenu,
+                          onStorage = { showHddWizardPanel = true },
+                          onLog = {
+                              runCatching {
+                                  context.startActivity(
+                                      android.content.Intent(context, com.armsx2.LogActivity::class.java)
+                                  )
+                              }
+                          },
+                          onToggleView = { viewModel.toggleLayout() },
+                          layoutLabel = state.layout.name,
+                      )
+                  }''',
+                  hs,
+                  count=1,
+              )
+              print(f"Inserted Pcsx2DesktopMenuStrip into HomeScreen.kt (matches={n})")
+
+          # 4. Append Pcsx2DesktopMenuStrip & DesktopMenuChip composables if missing
+          if "private fun Pcsx2DesktopMenuStrip" not in hs:
+              strip_fn = """
+          @Composable
+          private fun Pcsx2DesktopMenuStrip(
+              onSystem: () -> Unit,
+              onStorage: () -> Unit,
+              onLog: () -> Unit,
+              onToggleView: () -> Unit,
+              layoutLabel: String,
+          ) {
+              Surface(
+                  modifier = Modifier.fillMaxWidth(),
+                  shape = RoundedCornerShape(6.dp),
+                  color = MaterialTheme.colorScheme.surface,
+                  border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+              ) {
+                  Row(
+                      modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp),
+                      horizontalArrangement = Arrangement.spacedBy(6.dp),
+                      verticalAlignment = Alignment.CenterVertically,
+                  ) {
+                      DesktopMenuChip("System", onSystem, Modifier.weight(0.9f))
+                      DesktopMenuChip("Harddrive Disk Wizard", onStorage, Modifier.weight(1.7f), accent = true)
+                      DesktopMenuChip("DEV9 Log", onLog, Modifier.weight(1.0f))
+                      DesktopMenuChip("View: $layoutLabel", onToggleView, Modifier.weight(1.1f))
+                  }
+              }
+          }
+
+          @Composable
+          private fun DesktopMenuChip(
+              label: String,
+              onClick: () -> Unit,
+              modifier: Modifier = Modifier,
+              accent: Boolean = false,
+          ) {
+              val bg = if (accent) MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
+                       else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+              val border = if (accent) MaterialTheme.colorScheme.primary.copy(alpha = 0.70f)
+                           else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+              val fg = if (accent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+              Surface(
+                  onClick = onClick,
+                  modifier = modifier.height(32.dp),
+                  shape = RoundedCornerShape(5.dp),
+                  color = bg,
+                  border = BorderStroke(1.dp, border),
+              ) {
+                  Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 6.dp)) {
+                      Text(
+                          text = label,
+                          color = fg,
+                          style = MaterialTheme.typography.labelMedium,
+                          fontWeight = FontWeight.SemiBold,
+                          maxLines = 1,
+                          softWrap = false,
+                          overflow = TextOverflow.Ellipsis,
+                      )
+                  }
+              }
+          }
+          """.replace("\n          ", "\n")
+              hs = hs + "\n" + strip_fn
+
+          hs_path.write_text(hs, encoding="utf-8")
+
+          # 5. Also hook ReliquaryStorageMenu.initOnMain(this) into MainActivity.kt
+          ma_path = PKG / "MainActivity.kt"
+          if ma_path.exists():
+              ma = ma_path.read_text(encoding="utf-8")
+              if "ReliquaryStorageMenu" not in ma:
+                  ma = re.sub(
+                      r'(super\.onCreate\([^)]*\))',
+                      r'\1\n        com.armsx2.ReliquaryStorageMenu.initOnMain(this)',
+                      ma,
+                      count=1,
+                  )
+                  ma_path.write_text(ma, encoding="utf-8")
+                  print("Hooked ReliquaryStorageMenu.initOnMain(this) into MainActivity.kt")
+          PY
+
+      - name: Commit and push
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@https://github.com"
+          git add src/platforms/android/app/src/main/java/com/armsx2
+          if ! git diff --cached --quiet; then
+            git commit -m "Wire Harddrive Disk Wizard toolbar & ReliquaryStorageMenu into HomeScreen and MainActivity"
+            git push origin HEAD:main
+          fi
