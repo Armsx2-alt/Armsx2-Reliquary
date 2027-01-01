@@ -1,15 +1,37 @@
 #!/usr/bin/env python3
 """
-Writes native Android Kotlin components (LogActivity & ReliquaryKeepAlive) and
-registers them in AndroidManifest.xml without regex-modifying ARMSX2 Kotlin sources.
+Writes native Android Kotlin components (LogActivity & ReliquaryKeepAliveService),
+registers them in AndroidManifest.xml, and defines isPipActive / isInPictureInPictureMode
+referenced by patch_armsx2.py.
 """
+import re
 from pathlib import Path
 
 BASE = Path("src/platforms/android/app/src/main")
 PKG_DIR = BASE / "java/com/armsx2"
 PKG_DIR.mkdir(parents=True, exist_ok=True)
 
-# 1. Native Android Foreground Keep-Alive & PiP State Holder (Kotlin)
+# 1. Define isPipActive (Main.kt) and isInPictureInPictureMode (MainActivityRuntime.kt)
+for kt in (BASE / "java").rglob("*.kt"):
+    code = kt.read_text(encoding="utf-8")
+    orig = code
+
+    if kt.name == "Main.kt" and "isPipActive" in code and "var isPipActive" not in code:
+        code = re.sub(
+            r'((?:class|object)\s+Main\b[^{]*\{)',
+            r'\1\n    private var isPipActive: Boolean = false\n',
+            code,
+            count=1,
+        )
+
+    if kt.name == "MainActivityRuntime.kt" and "isInPictureInPictureMode" in code and "var isInPictureInPictureMode" not in code:
+        code = code.rstrip() + "\n\nvar isInPictureInPictureMode: Boolean = false\n"
+
+    if code != orig:
+        kt.write_text(code, encoding="utf-8")
+        print(f"[NativeAndroid] Defined PiP flag in {kt}")
+
+# 2. Native Android Foreground Keep-Alive Service (Kotlin)
 (PKG_DIR / "ReliquaryKeepAlive.kt").write_text(r'''package com.armsx2
 
 import android.app.NotificationChannel
@@ -65,7 +87,7 @@ class ReliquaryKeepAliveService : Service() {
 }
 ''', encoding="utf-8")
 
-# 2. Native Android Split-Screen / Pop-Up Log Viewer Activity (Kotlin)
+# 3. Native Android Split-Screen / Pop-Up Log Viewer Activity (Kotlin)
 (PKG_DIR / "LogActivity.kt").write_text(r'''package com.armsx2
 
 import android.app.Activity
@@ -143,7 +165,7 @@ class LogActivity : Activity() {
 }
 ''', encoding="utf-8")
 
-# 3. Register native Android components in AndroidManifest.xml
+# 4. Register native Android components in AndroidManifest.xml
 manifest_path = BASE / "AndroidManifest.xml"
 manifest = manifest_path.read_text(encoding="utf-8")
 orig_manifest = manifest
