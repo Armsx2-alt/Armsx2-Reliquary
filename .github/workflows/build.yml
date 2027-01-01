@@ -21,6 +21,20 @@ jobs:
           path: src
           fetch-depth: 0
 
+      - name: Fetch Discord Social SDK
+        uses: actions/checkout@v4
+        with:
+          repository: Armsx2-alt/discord-sdk-private
+          token: ${{ secrets.DISCORD_SDK_TOKEN }}
+          path: discord-sdk
+
+      - name: Stage Discord Social SDK for Gradle & CMake
+        run: |
+          mkdir -p src/platforms/android/app/libs
+          cp -f discord-sdk/*.aar src/platforms/android/app/libs/ 2>/dev/null || true
+          ls -la discord-sdk src/platforms/android/app/libs
+
+      
       - name: Apply Core, DEV9 & UI Patches
         run: |
           if [ -f armsx2-magicgate.patch ]; then
@@ -69,14 +83,7 @@ jobs:
               python3 "$script" || echo "::warning file=$script::[PATCH-WARN] $script failed"
             fi
           done
-
-      - name: Fetch Discord Social SDK
-        uses: actions/checkout@v4
-        with:
-          repository: Armsx2-alt/discord-sdk-private
-          token: ${{ secrets.DISCORD_SDK_TOKEN }}
-          path: discord-sdk
-
+          
       - name: Export updated patch
         run: |
           git -C src add -N .
