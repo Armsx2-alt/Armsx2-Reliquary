@@ -12,6 +12,7 @@ jobs:
     steps:
       - name: Checkout repo
         uses: actions/checkout@v4
+
       - name: Checkout ARMSX2 source
         uses: actions/checkout@v4
         with:
@@ -20,23 +21,22 @@ jobs:
           path: src
           fetch-depth: 0
 
-
-
-      - name: Patch DEV9 SMAP RX backpressure and TCP window
+      - name: Apply Core, DEV9 & UI Patches
         run: |
           if [ -f armsx2-magicgate.patch ]; then
             git -C src apply --whitespace=nowarn "$GITHUB_WORKSPACE/armsx2-magicgate.patch" || true
           fi
+
+          # 1. Core System, PiP, MagicGate & Benchmark Spoof
           python3 patch_armsx2.py
-          python3 patch_fix_pip.py
-          python3 patch_usb.py
-          python3 patch_usb_hostfs.py
-          python3 patch_tools_menu.py
+          python3 patch_mc_magicgate.py
+          python3 patch_benchmark_spoof.py
+          python3 patch_utility_discs.py
+
+          # 2. DEV9 Networking, RX/TX Queue, MAC, VHD & USB
           python3 patch_fix_dev9.py
           python3 patch_dev9_mtu.py
-          python3 patch_mc_magicgate.py
           python3 patch_eth_hot_toggle.py
-          python3 patch_pkt_stats_ui.py
           python3 patch_dev9_rx_flow.py
           python3 patch_dev9_tcp_retransmit.py
           python3 patch_dev9_tcp_ack.py
@@ -45,19 +45,25 @@ jobs:
           python3 patch_dev9_mac.py
           python3 patch_dev9_vhd.py
           python3 patch_dev9_log_53001.py
-          python3 patch_benchmark_spoof.py
-          python3 patch_utility_discs.py
+          python3 patch_usb.py
+          python3 patch_usb_hostfs.py
+
+          # 3. DEV9 Tools Menu, Pills, Wizards & Keyboards
+          python3 patch_tools_menu.py
+          python3 patch_pkt_stats_ui.py
           python3 patch_dev9_pills_and_log_toggle.py
           python3 patch_no_pause_and_menu_pill.py
-          python3 patch_lsfg_core_and_menu.py
-          python3 patch_adaptive_hardware_threads.py
-          python3 patch_self_updater.py
-          python3 patch_adaptive_timing_and_readback.py
-          python3 patch_rebrand_reliquary.py
-          python3 patch_droid_startup.py
           python3 patch_usb_keyboard_pill.py
           python3 patch_setup_hdd_wizard.py
           python3 patch_custom_bios_name.py
+
+          # 4. Performance, LSFG, Branding, Intro & Discord
+          python3 patch_lsfg_core_and_menu.py
+          python3 patch_adaptive_hardware_threads.py
+          python3 patch_adaptive_timing_and_readback.py
+          python3 patch_self_updater.py
+          python3 patch_rebrand_reliquary.py
+          python3 patch_droid_startup.py
           python3 patch_discord_appid.py
 
       - name: Fetch Discord Social SDK
@@ -66,7 +72,6 @@ jobs:
           repository: Armsx2-alt/discord-sdk-private
           token: ${{ secrets.DISCORD_SDK_TOKEN }}
           path: discord-sdk
-
 
       - name: Export updated patch
         run: |
