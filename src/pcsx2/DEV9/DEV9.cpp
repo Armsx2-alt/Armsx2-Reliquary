@@ -1,3 +1,8 @@
+#ifdef __ANDROID__
+#include <arpa/inet.h>
+#include <ifaddrs.h>
+#include <net/if.h>
+#endif
 
 static int LoadAndroidDev9Mtu()
 {
@@ -389,8 +394,127 @@ static void ApplyDev9Ini()
 		cfg.HddEnable ? 1 : 0, cfg.HddFile.c_str());
 }
 
+
+#ifdef __ANDROID__
+static bool ReliquaryDetectHostSubnet(std::array<u8, 4>& outPs2Ip, std::array<u8, 4>& outMask, std::array<u8, 4>& outGw)
+{
+    struct ifaddrs* ifaddr = nullptr;
+    if (getifaddrs(&ifaddr) != 0 || !ifaddr)
+        return false;
+
+    bool found = false;
+    for (struct ifaddrs* ifa = ifaddr; ifa != nullptr; ifa = ifa->ifa_next)
+    {
+        if (!ifa->ifa_addr || ifa->ifa_addr->sa_family != AF_INET)
+  continue;
+        if ((ifa->ifa_flags & IFF_UP) == 0 || (ifa->ifa_flags & IFF_LOOPBACK) != 0)
+  continue;
+        // Skip cellular CGNAT rmnet interfaces so Wi-Fi/LAN subnet takes priority
+        if (ifa->ifa_name && std::strncmp(ifa->ifa_name, "rmnet", 5) == 0)
+  continue;
+
+        const auto* sin = reinterpret_cast<const struct sockaddr_in*>(ifa->ifa_addr);
+        const auto* netmask = reinterpret_cast<const struct sockaddr_in*>(ifa->ifa_netmask);
+        const u32 ipHost = ntohl(sin->sin_addr.s_addr);
+        const u32 maskHost = netmask ? ntohl(netmask->sin_addr.s_addr) : 0xFFFFFF00u;
+
+        // Require at least a /24 or larger LAN subnet (mask <= 255.255.255.0)
+        if (maskHost == 0 || maskHost > 0xFFFFFF00u)
+  continue;
+
+        const u32 netBase = ipHost & maskHost;
+        const u8 hostByte = static_cast<u8>(ipHost & 0xFFu);
+        // Pick a high conflict-free host octet in [150..249] distinct from phone IP & .1 gateway
+        u8 ps2Last = static_cast<u8>(150u + ((hostByte ^ 0x5Au) % 99u));
+        if (ps2Last == hostByte || ps2Last <= 1 || ps2Last >= 254)
+  ps2Last = (hostByte == 212) ? 213 : 212;
+
+        const u32 ps2Addr = netBase | static_cast<u32>(ps2Last);
+        const u32 gwAddr = netBase | 1u;
+
+        outPs2Ip = {
+  static_cast<u8>((ps2Addr >> 24) & 0xFFu),
+  static_cast<u8>((ps2Addr >> 16) & 0xFFu),
+  static_cast<u8>((ps2Addr >> 8) & 0xFFu),
+  static_cast<u8>(ps2Addr & 0xFFu),
+        };
+        outMask = {
+  static_cast<u8>((maskHost >> 24) & 0xFFu),
+  static_cast<u8>((maskHost >> 16) & 0xFFu),
+  static_cast<u8>((maskHost >> 8) & 0xFFu),
+  static_cast<u8>(maskHost & 0xFFu),
+        };
+        outGw = {
+  static_cast<u8>((gwAddr >> 24) & 0xFFu),
+  static_cast<u8>((gwAddr >> 16) & 0xFFu),
+  static_cast<u8>((gwAddr >> 8) & 0xFFu),
+  static_cast<u8>(gwAddr & 0xFFu),
+        };
+        Console.WriteLn("[DEV9-AutoNet] Matched host interface '%s' -> assigned conflict-free PS2IP=%u.%u.%u.%u",
+  ifa->ifa_name ? ifa->ifa_name : "unknown",
+  outPs2Ip[0], outPs2Ip[1], outPs2Ip[2], outPs2Ip[3]);
+        found = true;
+        break;
+    }
+    freeifaddrs(ifaddr);
+    return found;
+}
+
+static void ReliquaryEnsureAndroidDev9Net()
+{
+    if (config.EthApi == static_cast<decltype(config.EthApi)>(4) ||
+        config.EthApi == static_cast<decltype(config.EthApi)>(0))
+    {
+        Console.WriteLn("[DEV9-AutoNet] Remapping EthApi=%d -> 5 (User-Mode NAT) for Android.", static_cast<int>(config.EthApi));
+        config.EthApi = static_cast<decltype(config.EthApi)>(5);
+    }
+
+    config.InterceptDHCP = true;
+
+    auto isZeroIp = [](const std::array<u8, 4>& ip) {
+        return ip[0] == 0 && ip[1] == 0 && ip[2] == 0 && ip[3] == 0;
+    };
+
+    std::array<u8, 4> detIp{}, detMask{}, detGw{};
+    if (ReliquaryDetectHostSubnet(detIp, detMask, detGw))
+    {
+        if (isZeroIp(config.PS2IP) || (config.PS2IP[0] == 192 && config.PS2IP[1] == 168 && config.PS2IP[2] == 1 && config.PS2IP[3] == 10))
+        {
+  config.PS2IP = detIp;
+  config.Mask = detMask;
+  config.Gateway = detGw;
+        }
+    }
+    else
+    {
+        if (isZeroIp(config.PS2IP))
+  config.PS2IP = {10, 0, 2, 15};
+        if (isZeroIp(config.Mask))
+  config.Mask = {255, 255, 255, 0};
+        if (isZeroIp(config.Gateway))
+  config.Gateway = {10, 0, 2, 2};
+    }
+
+    if (isZeroIp(config.DNS1))
+        config.DNS1 = {1, 1, 1, 1};
+    if (isZeroIp(config.DNS2))
+        config.DNS2 = {8, 8, 8, 8};
+
+    Console.WriteLn("[DEV9-AutoNet] DHCP Active: PS2IP=%u.%u.%u.%u Mask=%u.%u.%u.%u GW=%u.%u.%u.%u DNS1=%u.%u.%u.%u",
+        config.PS2IP[0], config.PS2IP[1], config.PS2IP[2], config.PS2IP[3],
+        config.Mask[0], config.Mask[1], config.Mask[2], config.Mask[3],
+        config.Gateway[0], config.Gateway[1], config.Gateway[2], config.Gateway[3],
+        config.DNS1[0], config.DNS1[1], config.DNS1[2], config.DNS1[3]);
+}
+#endif
+
 s32 DEV9open()
 {
+#ifdef __ANDROID__
+	if (config.EthEnable)
+		ReliquaryEnsureAndroidDev9Net();
+#endif
+
 	DevCon.WriteLn("DEV9: DEV9open");
 	ApplyDev9Ini();
 
