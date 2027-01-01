@@ -17,7 +17,6 @@ jobs:
         with:
           repository: ARMSX2/ARMSX2
           ref: 68122704675408fcfb932126f91aada0998003a91
-
           fetch-depth: 0
           path: src
 
