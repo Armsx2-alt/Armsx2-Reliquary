@@ -24,10 +24,8 @@ for root, _, files in os.walk(base + "java"):
                 code,
                 count=1,
             )
-
         if "MainActivityRuntime.kt" in fpath and "isInPictureInPictureMode" in code:
-            code = code.replace("isInPictureInPictureMode", "(host.isInPictureInPictureMode)")
-
+            code = code.replace("isInPictureInPictureMode", "(this.isInPictureInPictureMode)")
 
         if code != orig:
             open(fpath, "w", encoding="utf-8").write(code)
