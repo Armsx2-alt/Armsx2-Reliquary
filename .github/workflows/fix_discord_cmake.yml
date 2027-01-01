@@ -1,0 +1,92 @@
+name: Fix Discord Social SDK in CMakeLists.txt & Gradle
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  fix-discord:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Fetch Discord Social SDK to verify layout
+        uses: actions/checkout@v4
+        with:
+          repository: Armsx2-alt/discord-sdk-private
+          token: ${{ secrets.DISCORD_SDK_TOKEN }}
+          path: discord-sdk
+
+      - name: Inspect & Patch CMakeLists.txt + build.gradle.kts for Discord SDK
+        run: |
+          python3 - << 'PY'
+          import re
+          from pathlib import Path
+
+          ANDROID_DIR = Path("src/platforms/android")
+          cmake_path = ANDROID_DIR / "app/src/main/cpp/CMakeLists.txt"
+          gradle_path = ANDROID_DIR / "app/build.gradle.kts"
+
+          if cmake_path.exists():
+              cmake = cmake_path.read_text(encoding="utf-8")
+              print("=== CMakeLists.txt Discord lines (BEFORE) ===")
+              for i, line in enumerate(cmake.splitlines(), 1):
+                  if "discord" in line.lower():
+                      print(f"{i}: {line}")
+
+              # Ensure DISCORD_SDK_DIR falls back to ENV{DISCORD_SDK_DIR} and supports lib/arm64-v8a
+              if "DISCORD_SDK_DIR" in cmake and "ENV{DISCORD_SDK_DIR}" not in cmake:
+                  cmake = cmake.replace(
+                      "if(DISCORD_SDK_DIR)",
+                      'if(NOT DISCORD_SDK_DIR AND DEFINED ENV{DISCORD_SDK_DIR})\n  set(DISCORD_SDK_DIR "$ENV{DISCORD_SDK_DIR}")\nendif()\nif(DISCORD_SDK_DIR)',
+                      1,
+                  )
+              # Support both lib/${ANDROID_ABI} and libs/${ANDROID_ABI}
+              cmake = cmake.replace(
+                  "${DISCORD_SDK_DIR}/libs/${ANDROID_ABI}",
+                  "${DISCORD_SDK_DIR}/lib/${ANDROID_ABI}",
+              )
+              cmake_path.write_text(cmake, encoding="utf-8")
+
+          if gradle_path.exists():
+              gradle = gradle_path.read_text(encoding="utf-8")
+              print("=== build.gradle.kts Discord lines (BEFORE) ===")
+              for i, line in enumerate(gradle.splitlines(), 1):
+                  if "discord" in line.lower():
+                      print(f"{i}: {line}")
+
+              # Ensure local libs/discord_partner_sdk.aar is always included if present
+              if "discord_partner_sdk.aar" in gradle:
+                  gradle = re.sub(
+                      r'fileTree\(dir\s*=\s*"libs"[^)]*\)',
+                      'fileTree(dir = "libs", include = listOf("*.jar", "*.aar"))',
+                      gradle,
+                  )
+              elif "dependencies {" in gradle:
+                  gradle = gradle.replace(
+                      "dependencies {",
+                      'dependencies {\n    implementation(fileTree(dir = "libs", include = listOf("*.jar", "*.aar")))',
+                      1,
+                  )
+              gradle_path.write_text(gradle, encoding="utf-8")
+
+          # Write gradle.properties & local.properties defaults pointing to workspace discord-sdk
+          for prop in ("gradle.properties", "local.properties"):
+              p = ANDROID_DIR / prop
+              txt = p.read_text(encoding="utf-8") if p.exists() else ""
+              if "DISCORD_SDK_DIR" not in txt:
+                  p.write_text(txt.rstrip() + "\nDISCORD_SDK_DIR=../../../discord-sdk\n", encoding="utf-8")
+          PY
+
+      - name: Commit and push Discord CMake/Gradle fixes
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@https://github.com"
+          git add src/platforms/android
+          if ! git diff --cached --quiet; then
+            git commit -m "Wire Discord Social SDK paths in CMakeLists.txt and Gradle"
+            git push origin HEAD:main
+          fi
