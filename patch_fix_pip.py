@@ -27,18 +27,13 @@ for root, _, files in os.walk(base + "java"):
 
         if "MainActivityRuntime.kt" in fpath and "isInPictureInPictureMode" in code:
             if "var isInPictureInPictureMode" not in code and "val isInPictureInPictureMode" not in code:
-                new_code, n = re.subn(
-                    r'((?:class|object)\s+MainActivityRuntime\b[^{]*\{)',
-                    r'\1\n    var isInPictureInPictureMode: Boolean = false\n',
+                code = re.sub(
+                    r'(^package\s+[^\n]+\n)',
+                    r'\1\nvar isInPictureInPictureMode: Boolean = false\n',
                     code,
                     count=1,
+                    flags=re.MULTILINE,
                 )
-                if n > 0:
-                    code = new_code
-                else:
-                    # Safe fallback so Kotlin still compiles if MainActivityRuntime header changes
-                    code = code.replace("isInPictureInPictureMode", "false")
-                    print(f"[PiP] WARNING: Fallback applied in {fpath}")
 
         if code != orig:
             open(fpath, "w", encoding="utf-8").write(code)
