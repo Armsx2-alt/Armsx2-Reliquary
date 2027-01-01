@@ -1,34 +1,28 @@
-package com.armsx2.ui
+package com.armsx2.ui.theme
 
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.graphics.Color
 
-object Colors {
-    // Lightened from 0xFF0033CC (issue #250): the old dark royal-blue had ~1.9:1 contrast on the
-    // black UI background — unreadable as text. This lighter blue is ~6.4:1 on black while staying
-    // in the PCSX2-blue family and still reading fine as an accent/highlight fill.
-    val pasx2_blue = Color(0xFF4C8DFF)
+// PCSX2 Reliquary Qt Dark Fusion Accents
+val ArmsBlue = Color(0xFF3B82F6)
+val ArmsBlueBright = Color(0xFF60A5FA)
+val ArmsCyan = Color(0xFF38BDF8)
+val ArmsViolet = Color(0xFF818CF8)
 
-    val bg900 = Color(0x263238)
-    val surfaceColor = Color(0xFF272525)
-    val surfaceDarkColor = Color(0xFF1B1A1A)
-    val surfaceDarkerColor = Color(0xFF111010)
-    val secondaryColor = pasx2_blue
-    val secondarySurfaceColor = Color(0xff292828)
+// PCSX2 Qt Dark Fusion Surfaces
+val NightBackground = Color(0xFF14171D)
+val NightSurface = Color(0xFF1C2029)
+val NightSurfaceRaised = Color(0xFF252B37)
+val NightOutline = Color(0xFF343D4E)
+val NightText = Color(0xFFF1F5F9)
+val NightTextMuted = Color(0xFF94A3B8)
 
-    val surface = mutableStateOf(surfaceColor)
-    val surfaceDark = mutableStateOf(surfaceDarkColor)
-    val surfaceDarker = mutableStateOf(surfaceDarkerColor)
-    val secondary = mutableStateOf(secondaryColor)
-    val secondarySurface = mutableStateOf(secondarySurfaceColor)
+val DayBackground = Color(0xFFF1F5F9)
+val DaySurface = Color(0xFFFFFFFF)
+val DaySurfaceRaised = Color(0xFFE2E8F0)
+val DayOutline = Color(0xFFCBD5E1)
+val DayText = Color(0xFF0F172A)
+val DayTextMuted = Color(0xFF475569)
 
-
-    val green = Color(0xFF00ff1a)
-    val purple = Color(0xff7e00e1)
-    val red = Color(0x0ffff0000)
-    val orange = Color(0x0ffff9900)
-    val yellow = Color(0x0fffff500)
-    val cyan = Color(0x0ff00ffe0)
-    val blue = Color(0x0ff0038ff)
-    val pink = Color(0x0fffa00ff)
-}
+val Success = Color(0xFF3DDC84)
+val Warning = Color(0xFFF59E0B)
+val Danger = Color(0xFFEF4444)
