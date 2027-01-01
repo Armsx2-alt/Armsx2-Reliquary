@@ -152,6 +152,7 @@ fun HomeScreen(
     val coverVersion = CustomCovers.version.value
     val customCoverMap = remember(coverVersion) { CustomCovers.loadAll(context) }
     var overflowMenu by remember { mutableStateOf(false) }
+    var showHddWizardPanel by remember { mutableStateOf(false) }
     var showExitConfirm by remember { mutableStateOf(false) }
     var menuGame by remember { mutableStateOf<GameInfo?>(null) }
     // Separate from menuGame: the category sheet REPLACES the game menu rather than nesting
@@ -270,6 +271,11 @@ fun HomeScreen(
     DisposableEffect(viewModel, onOpenMenu) {
         HomeInputController.bind(viewModel, onOpenMenu, onOpenGameMenu = { menuGame = it })
         onDispose { HomeInputController.unbind(viewModel) }
+    }
+
+    if (showHddWizardPanel) {
+        HarddriveDiskWizardPanel(onBack = { showHddWizardPanel = false })
+        return
     }
 
     CompositionLocalProvider(LocalCustomCoverMap provides customCoverMap) {
@@ -648,7 +654,7 @@ fun HomeScreen(
                       libraryToolbar(false)
                       Pcsx2DesktopMenuStrip(
                           onSystem = onOpenMenu,
-                          onStorage = { com.armsx2.ReliquaryStorageMenu.show(context) },
+                          onStorage = { showHddWizardPanel = true },
                           onLog = {
                               runCatching {
                                   context.startActivity(
@@ -1999,7 +2005,7 @@ private fun Pcsx2DesktopMenuStrip(
   verticalAlignment = Alignment.CenterVertically,
         ) {
   DesktopMenuChip("System", onSystem, Modifier.weight(1f))
-  DesktopMenuChip("HDD / USB", onStorage, Modifier.weight(1.15f), accent = true)
+  DesktopMenuChip("Harddrive Disk Wizard", onStorage, Modifier.weight(1.5f), accent = true)
   DesktopMenuChip("DEV9 Log", onLog, Modifier.weight(1f))
   DesktopMenuChip("View: $layoutLabel", onToggleView, Modifier.weight(1.15f))
         }
