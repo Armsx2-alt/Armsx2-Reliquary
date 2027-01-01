@@ -60,3 +60,64 @@ for kt in ANDROID_DIR.rglob("*.kt"):
         patched_files += 1
 
 print(f"[Rebrand] Total files updated: {patched_files}")
+
+# --- Redirect Website, Reports (GitHub Issues), and Discord links to Armsx2-Reliquary ---
+from pathlib import Path
+import re
+
+SRC_ANDROID = Path("src/platforms/android/app/src/main")
+
+REPO_URL = "https://github.com"
+RELEASES_URL = "https://github.com"
+ISSUES_URL = "https://github.com"
+
+url_hits = 0
+for ext in ("*.kt", "*.java", "*.xml", "*.cpp", "*.h"):
+    for f in SRC_ANDROID.rglob(ext):
+        try:
+            text = f.read_text(encoding="utf-8")
+        except Exception:
+            continue
+        orig = text
+
+        # 1. Redirect upstream bug-report / telemetry API endpoints to GitHub Issues
+        text = re.sub(
+            r'https?://(?:[a-z0-9-]+\.)?armsx2\.net/(?:api|report|bug|crash|upload)[^\s"\'<>]*',
+            ISSUES_URL,
+            text,
+        )
+
+        # 2. Redirect upstream changelog / updates URLs to Reliquary Releases
+        text = re.sub(
+            r'https?://(?:[a-z0-9-]+\.)?armsx2\.net/(?:updates|changelog|releases)[^\s"\'<>]*',
+            RELEASES_URL,
+            text,
+        )
+
+        # 3. Redirect upstream Discord invite links & main website URLs to Reliquary GitHub
+        text = re.sub(
+            r'https?://(?:www\.)?(?:discord\.gg|discord(?:app)?\.com/invite)/[A-Za-z0-9_-]+',
+            REPO_URL,
+            text,
+        )
+        text = re.sub(
+            r'https?://(?:www\.)?armsx2\.net/?',
+            REPO_URL,
+            text,
+        )
+
+        # 4. Ensure any remaining ARMSX2 GitHub URLs point to Armsx2-alt/Armsx2-Reliquary
+        text = re.sub(
+            r'https?://github\.com/ARMSX2/ARMSX2(?:/issues)?[^\s"\'<>]*',
+            lambda m: ISSUES_URL if "/issues" in m.group(0).lower() else REPO_URL,
+            text,
+            flags=re.IGNORECASE,
+        )
+
+        if text != orig:
+            f.write_text(text, encoding="utf-8")
+            print(f"[RebrandURLs] Updated URLs in {f}")
+            url_hits += 1
+
+print(f"[RebrandURLs] Total files updated: {url_hits}")
+
