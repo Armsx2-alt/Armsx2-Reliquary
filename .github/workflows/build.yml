@@ -16,7 +16,8 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: ARMSX2/ARMSX2
-          ref: f7c5d3f751870c06bb64c5695b3b1e8742b52081
+          ref: 68122704675408fcfb932126f91aada0998003a91
+
           fetch-depth: 0
           path: src
 
