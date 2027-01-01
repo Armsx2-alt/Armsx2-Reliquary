@@ -1,4 +1,4 @@
-name: Build ARMSX2 MagicGate test APK
+name: Build Armsx2-Reliquary APK
 
 on:
   workflow_dispatch:
@@ -10,16 +10,8 @@ jobs:
   android:
     runs-on: ubuntu-24.04
     steps:
-      - name: Checkout repo
+      - name: Checkout Armsx2-Reliquary (standalone source)
         uses: actions/checkout@v4
-
-      - name: Checkout ARMSX2 source
-        uses: actions/checkout@v4
-        with:
-          repository: ARMSX2/ARMSX2
-          ref: 8eb38b7168cc6704c63cd407e450f3fa48420a79
-          path: src
-          fetch-depth: 1
 
       - name: Fetch Discord Social SDK
         uses: actions/checkout@v4
@@ -30,76 +22,10 @@ jobs:
 
       - name: Stage Discord Social SDK for Gradle & CMake
         run: |
-          sudo apt-get update && sudo apt-get install -y ffmpeg
           mkdir -p src/platforms/android/app/libs discord-sdk/lib/arm64-v8a
           cp -f discord-sdk/*.aar src/platforms/android/app/libs/ 2>/dev/null || true
           unzip -j -o discord-sdk/discord_partner_sdk.aar "jni/arm64-v8a/*.so" -d discord-sdk/lib/arm64-v8a/ 2>/dev/null || true
           ls -la discord-sdk discord-sdk/lib/arm64-v8a src/platforms/android/app/libs
-
-      - name: Apply Core, DEV9 & UI Patches
-        run: |
-          if [ -f armsx2-magicgate.patch ]; then
-            git -C src apply --whitespace=nowarn "$GITHUB_WORKSPACE/armsx2-magicgate.patch" || true
-          fi
-
-          for script in \
-            patch_armsx2.py \
-            patch_fix_pip.py \
-            patch_mc_magicgate.py \
-            patch_mc_card_auth.py \
-            patch_benchmark_spoof.py \
-            patch_utility_discs.py \
-            patch_fix_dev9.py \
-            patch_dev9_mtu.py \
-            patch_eth_hot_toggle.py \
-            patch_dev9_rx_flow.py \
-            patch_dev9_tcp_retransmit.py \
-            patch_dev9_tcp_ack.py \
-            patch_dev9_rxqueue.py \
-            patch_dev9_sendthread.py \
-            patch_dev9_mac.py \
-            patch_dev9_vhd.py \
-            patch_dev9_log_53001.py \
-            patch_usb.py \
-            patch_usb_hostfs.py \
-            patch_reliquary_tools.py \
-            patch_tools_menu.py \
-            patch_pkt_stats_ui.py \
-            patch_dev9_pills_and_log_toggle.py \
-            patch_no_pause_and_menu_pill.py \
-            patch_usb_keyboard_pill.py \
-            patch_fix_storage_crash.py \
-            patch_setup_hdd_wizard.py \
-            patch_custom_bios_name.py \
-            patch_lsfg_core_and_menu.py \
-            patch_adaptive_hardware_threads.py \
-            patch_adaptive_timing_and_readback.py \
-            patch_wireguard_vpn.py \
-            patch_self_updater.py \
-            patch_rebrand_reliquary.py \
-            patch_droid_startup.py \
-            patch_discord_appid.py
-          do
-            if [ -f "$script" ]; then
-              python3 "$script" || echo "::warning file=$script::[PATCH-WARN] $script failed"
-            fi
-          done
-
-      - name: Export updated patch
-        run: |
-          git -C src add -N .
-          git -C src diff > armsx2-magicgate-fixed.patch
-
-      - name: Freeze patched source into repository
-        run: |
-          rm -rf src/.git
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@https://github.com"
-          git add -f src
-          if ! git diff --cached --quiet; then
-            git commit -m "Freeze patched Armsx2-Reliquary source tree"
-            git push origin HEAD:main
-          fi
 
       - uses: actions/setup-java@v4
         with:
@@ -152,13 +78,13 @@ jobs:
           tag_name: v1.1.${{ github.run_number }}
           name: ARMSX2 Reliquary 1.1.${{ github.run_number }}
           body: |
-            Official signed release build #${{ github.run_number }} of Armsx2-Reliquary.
+            Official standalone release build #${{ github.run_number }} of Armsx2-Reliquary.
+            - Self-contained source tree decoupled from upstream ARMSX2
             - Persistent signing key for seamless in-place updates
             - Dynamic CPU & Readback hardware scaling
             - Discord Social SDK & Friends integration
-            - Fractional LSFG (x1.25, x1.5, x1.75) & DEV9 tools
+            - Fractional LSFG (x1.25, x1.5, x1.75), DEV9 & Storage tools
           files: |
             src/platforms/android/app/build/outputs/apk/**/*.apk
-            armsx2-magicgate-fixed.patch
           draft: false
           prerelease: false
