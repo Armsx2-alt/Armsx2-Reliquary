@@ -59,12 +59,12 @@ jobs:
           python3 patch_discord_appid.py
 
       - name: Fetch Discord Social SDK
-        if: ${{ secrets.DISCORD_SDK_TOKEN != '' }}
         uses: actions/checkout@v4
         with:
           repository: Armsx2-alt/discord-sdk-private
           token: ${{ secrets.DISCORD_SDK_TOKEN }}
           path: discord-sdk
+
 
       - name: Export updated patch
         run: |
