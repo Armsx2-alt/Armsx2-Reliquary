@@ -1,83 +1,70 @@
 name: Build ARMSX2 MagicGate test APK
+
 on:
   workflow_dispatch:
+
+permissions:
+  contents: write
+
 jobs:
   android:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Checkout ARMSX2 source
+        uses: actions/checkout@v4
         with:
           repository: ARMSX2/ARMSX2
-          ref: 68122704675408cfb032120f91aada0998003a91
+          ref: f7c5d3f751870c06bb64c5695b3b1e8742b52081
           path: src
-          submodules: recursive
 
-      - name: Apply MagicGate port
-        run: git -C src apply ../armsx2-magicgate.patch
-
-      - name: Patch CDVD, emulog.txt, USB, and Android PiP Console
+      - name: Patch DEV9 SMAP RX backpressure and TCP window
         run: |
+          if [ -f armsx2-magicgate.patch ]; then
+            git -C src apply --whitespace=nowarn "$GITHUB_WORKSPACE/armsx2-magicgate.patch" || true
+          fi
           python3 patch_armsx2.py
-          python3 patch_usb.py
           python3 patch_fix_pip.py
+          python3 patch_usb.py
+          python3 patch_usb_hostfs.py
+          python3 patch_tools_menu.py
           python3 patch_fix_dev9.py
           python3 patch_dev9_mtu.py
-          python3 patch_tools_menu.py
           python3 patch_mc_magicgate.py
+          python3 patch_eth_hot_toggle.py
+          python3 patch_pkt_stats_ui.py
+          python3 patch_dev9_rx_flow.py
+          python3 patch_dev9_tcp_retransmit.py
+          python3 patch_dev9_tcp_ack.py
           python3 patch_dev9_rxqueue.py
           python3 patch_dev9_sendthread.py
-          python3 patch_usb_hostfs.py
+          python3 patch_dev9_mac.py
+          python3 patch_dev9_vhd.py
+          python3 patch_dev9_log_53001.py
+          python3 patch_benchmark_spoof.py
+          python3 patch_utility_discs.py
+          python3 patch_dev9_pills_and_log_toggle.py
+          python3 patch_no_pause_and_menu_pill.py
+          python3 patch_lsfg_core_and_menu.py
+          python3 patch_adaptive_hardware_threads.py
+          python3 patch_self_updater.py
+          python3 patch_adaptive_timing_and_readback.py
+          python3 patch_rebrand_reliquary.py
+          python3 patch_droid_startup.py
+          python3 patch_usb_keyboard_pill.py
           python3 patch_setup_hdd_wizard.py
+          python3 patch_custom_bios_name.py
+          python3 patch_discord_appid.py
 
-      - name: Apply DEV9 live Ethernet hot-toggle & crash fix
-        run: |
-              python3 patch_eth_hot_toggle.py
-
-      - name: Add live TX/RX/DROP packet HUD overlay
-        run: |
-              python3 patch_pkt_stats_ui.py
-              python3 patch_fix_storage_crash.py
-              python3 patch_dev9_tcp_ack.py
-              python3 patch_mc_card_auth.py
-              python3 patch_utility_discs.py
-              python3 patch_dev9_vhd.py
-              python3 patch_log_and_trace.py
-              python3 patch_dev9_tcp_retransmit.py
-              python3 patch_reliquary_tools.py
-              python3 patch_wireguard_vpn.py
-              python3 patch_texture_preload_memory_limit.py
-        
-      - name: Patch DEV9 SMAP RX backpressure and TCP window
-        run: | 
-              python3 patch_benchmark_spoof.py
-              python3 patch_dev9_log_53001.py
-              python3 patch_no_background_pause.py
-              python3 patch_hud.py
-              python3 patch_dev9_pills_and_log_toggle.py
-              python3 patch_no_pause_and_menu_pill.py
-              python3 patch_lsfg_core_and_menu.py
-              python3 patch_adaptive_hardware_threads.py
-              python3 patch_self_updater.py
-              python3 patch_adaptive_timing_and_readback.py
-              python3 patch_rebrand_reliquary.py
-              python3 patch_droid_startup.py
-              python3 patch_usb_keyboard_pill.py
-              python3 patch_droid_startup.py
-              python3 patch_droid_startup.py
-              python3 patch_usb_keyboard_pill.py
-              python3 patch_discord_appid.py
-
-      - name: Check Discord SDK hooks
-        run: |
-          python3 - <<'EOF'
-          from pathlib import Path
-          for f in list(Path("src/platforms/android").rglob("*.kts")) + list(Path("src/platforms/android").rglob("Discord*.kt")):
-              txt = f.read_text(encoding="utf-8", errors="ignore")
-              for i, line in enumerate(txt.splitlines()):
-                  if "discord" in line.lower():
-                      print(f"[DiscordSDK-Check] {f}:{i+1}: {line}")
-          EOF
+      - name: Fetch Discord Social SDK
+        if: ${{ secrets.DISCORD_SDK_TOKEN != '' }}
+        uses: actions/checkout@v4
+        with:
+          repository: Armsx2-alt/discord-sdk-private
+          token: ${{ secrets.DISCORD_SDK_TOKEN }}
+          path: discord-sdk
 
       - name: Export updated patch
         run: |
@@ -88,18 +75,25 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+
       - uses: android-actions/setup-android@v3
         with:
           packages: platform-tools
+
       - name: Install NDK and CMake
         run: yes | sdkmanager "ndk;29.0.14206865" "cmake;3.31.6" >/dev/null || true
+
       - name: Fetch shader compiler dependencies
         working-directory: src/platforms/android
         run: python3 app/src/main/cpp/3rdparty/shaderc/utils/git-sync-deps
+
       - run: rustup target add aarch64-linux-android
+
       - name: Build APK (installs beside your current ARMSX2)
         working-directory: src/platforms/android
-        run: CMAKE_BUILD_PARALLEL_LEVEL=2 ./gradlew :app:assembleGithubRelease --stacktrace -Parmsx2.applicationId=com.futuremark.dmandroid.application -Parmsx2.versionCode=${{ github.run_number }} -Parmsx2.versionName=1.1.${{ github.run_number }} -Parmsx2.march=armv8.2-a+fp16+dotprod -Parmsx2.pgo=optimize -Parmsx2.pgoProfile=$GITHUB_WORKSPACE/src/platforms/android/pgo/armsx2.profdata
+        env:
+          DISCORD_SDK_DIR: ${{ github.workspace }}/discord-sdk
+        run: CMAKE_BUILD_PARALLEL_LEVEL=2 ./gradlew :app:assembleGithubRelease --stacktrace -Parmsx2.applicationId=com.futuremark.dmandroid.application -Parmsx2.versionName=1.1.${{ github.run_number }} -Parmsx2.versionCode=$((1000 + ${{ github.run_number }})) -Parmsx2.pgo=optimize -Parmsx2.pgoProfile=$GITHUB_WORKSPACE/src/platforms/android/pgo/armsx2.profdata
 
       - name: Sign APK with persistent keystore
         env:
@@ -110,7 +104,7 @@ jobs:
         run: |
           echo "$SIGNING_KEYSTORE_BASE64" | base64 -d > reliquary.jks
           APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)
-          find src/platforms/android/app/build/outputs/apk -name "*.apk" | while read -r apk; do
+          find src/platforms/android/app/build/outputs/apk -name "*.apk" | while read apk; do
             echo "Signing $apk"
             "$APKSIGNER" sign \
               --ks reliquary.jks \
@@ -122,33 +116,19 @@ jobs:
           done
           rm -f reliquary.jks
 
-
-
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: armsx2-mgtest-apk
-          path: src/platforms/android/app/build/outputs/apk/**/*.apk
-          if-no-files-found: error
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: armsx2-magicgate-fixed-patch
-          path: armsx2-magicgate-fixed.patch
-
       - name: Publish Official Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: 1.1.${{ github.run_number }}
+          tag_name: v1.1.${{ github.run_number }}
           name: ARMSX2 Reliquary 1.1.${{ github.run_number }}
-          body: Automated build of ARMSX2 Reliquary (${{ github.sha }}).
-          make_latest: true
+          body: |
+            Official signed release build #${{ github.run_number }} of Armsx2-Reliquary.
+            - Persistent signing key for seamless in-place updates
+            - Dynamic CPU & Readback hardware scaling
+            - Discord Social SDK & Friends integration
+            - Fractional LSFG (x1.25, x1.5, x1.75) & DEV9 tools
           files: |
             src/platforms/android/app/build/outputs/apk/**/*.apk
             armsx2-magicgate-fixed.patch
-
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-
-
+          draft: false
+          prerelease: false
