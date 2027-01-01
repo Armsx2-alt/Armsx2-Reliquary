@@ -1,4 +1,4 @@
-name: Fix Discord Social SDK in CMakeLists.txt & Gradle
+name: Remove Duplicate Discord AAR from Gradle
 
 on:
   workflow_dispatch:
@@ -7,50 +7,30 @@ permissions:
   contents: write
 
 jobs:
-  fix-discord:
+  dedupe-discord-aar:
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Patch build.gradle.kts & CMakeLists.txt for Discord SDK
+      - name: Remove duplicate AAR & fileTree line
         run: |
+          rm -f src/platforms/android/app/libs/discord_partner_sdk.aar
           python3 - << 'PY'
           from pathlib import Path
-
-          ANDROID_DIR = Path("src/platforms/android")
-          cmake_path = ANDROID_DIR / "app/src/main/cpp/CMakeLists.txt"
-          gradle_path = ANDROID_DIR / "app/build.gradle.kts"
-
-          if cmake_path.exists():
-              cmake = cmake_path.read_text(encoding="utf-8")
-              cmake = cmake.replace(
-                  "${DISCORD_SDK_DIR}/lib/${ANDROID_ABI}",
-                  "${DISCORD_SDK_DIR}/${ANDROID_ABI}",
-              )
-              cmake_path.write_text(cmake, encoding="utf-8")
-
+          gradle_path = Path("src/platforms/android/app/build.gradle.kts")
           if gradle_path.exists():
-              gradle = gradle_path.read_text(encoding="utf-8")
-              gradle = gradle.replace(
-                  'fileTree(dir = "libs", include = listOf("*.jar", "*.aar"))',
-                  'fileTree(mapOf("dir" to "libs", "include" to listOf("*.jar", "*.aar")))',
-              )
-              gradle_path.write_text(gradle, encoding="utf-8")
-
-          for prop in ("gradle.properties", "local.properties"):
-              p = ANDROID_DIR / prop
-              txt = p.read_text(encoding="utf-8") if p.exists() else ""
-              if "DISCORD_SDK_DIR" not in txt:
-                  p.write_text(txt.rstrip() + "\nDISCORD_SDK_DIR=../../../discord-sdk\n", encoding="utf-8")
+              txt = gradle_path.read_text(encoding="utf-8")
+              txt = txt.replace('    implementation(fileTree(mapOf("dir" to "libs", "include" to listOf("*.jar", "*.aar"))))\n', "")
+              gradle_path.write_text(txt, encoding="utf-8")
           PY
 
-      - name: Commit and push Discord CMake/Gradle fixes
+      - name: Commit and push
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@https://github.com"
-          git add src/platforms/android
+          git add -A src/platforms/android
           if ! git diff --cached --quiet; then
-            git commit -m "Fix Discord SDK abi path in CMakeLists.txt and Gradle"
+            git commit -m "Remove duplicate discord_partner_sdk.aar from app/libs"
             git push origin HEAD:main
           fi
