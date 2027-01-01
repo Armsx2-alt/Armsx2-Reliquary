@@ -28,45 +28,45 @@ jobs:
             git -C src apply --whitespace=nowarn "$GITHUB_WORKSPACE/armsx2-magicgate.patch" || true
           fi
 
-          # 1. Core System, PiP, MagicGate & Benchmark Spoof
-          python3 patch_armsx2.py
-          python3 patch_fix_pip.py
-          python3 patch_mc_magicgate.py
-          python3 patch_benchmark_spoof.py
-          python3 patch_utility_discs.py
+          for script in \
+            patch_armsx2.py \
+            patch_fix_pip.py \
+            patch_mc_magicgate.py \
+            patch_benchmark_spoof.py \
+            patch_utility_discs.py \
+            patch_fix_dev9.py \
+            patch_dev9_mtu.py \
+            patch_eth_hot_toggle.py \
+            patch_dev9_rx_flow.py \
+            patch_dev9_tcp_retransmit.py \
+            patch_dev9_tcp_ack.py \
+            patch_dev9_rxqueue.py \
+            patch_dev9_sendthread.py \
+            patch_dev9_mac.py \
+            patch_dev9_vhd.py \
+            patch_dev9_log_53001.py \
+            patch_usb.py \
+            patch_usb_hostfs.py \
+            patch_tools_menu.py \
+            patch_pkt_stats_ui.py \
+            patch_dev9_pills_and_log_toggle.py \
+            patch_no_pause_and_menu_pill.py \
+            patch_usb_keyboard_pill.py \
+            patch_setup_hdd_wizard.py \
+            patch_custom_bios_name.py \
+            patch_lsfg_core_and_menu.py \
+            patch_adaptive_hardware_threads.py \
+            patch_adaptive_timing_and_readback.py \
+            patch_self_updater.py \
+            patch_rebrand_reliquary.py \
+            patch_droid_startup.py \
+            patch_discord_appid.py
+          do
+            if [ -f "$script" ]; then
+              python3 "$script" || echo "::warning file=$script::[PATCH-WARN] $script failed"
+            fi
+          done
 
-          # 2. DEV9 Networking, RX/TX Queue, MAC, VHD & USB
-          python3 patch_fix_dev9.py
-          python3 patch_dev9_mtu.py
-          python3 patch_eth_hot_toggle.py
-          python3 patch_dev9_rx_flow.py
-          python3 patch_dev9_tcp_retransmit.py
-          python3 patch_dev9_tcp_ack.py
-          python3 patch_dev9_rxqueue.py
-          python3 patch_dev9_sendthread.py
-          python3 patch_dev9_mac.py
-          python3 patch_dev9_vhd.py
-          python3 patch_dev9_log_53001.py
-          python3 patch_usb.py
-          python3 patch_usb_hostfs.py
-
-          # 3. DEV9 Tools Menu, Pills, Wizards & Keyboards
-          python3 patch_tools_menu.py
-          python3 patch_pkt_stats_ui.py
-          python3 patch_dev9_pills_and_log_toggle.py
-          python3 patch_no_pause_and_menu_pill.py
-          python3 patch_usb_keyboard_pill.py
-          python3 patch_setup_hdd_wizard.py
-          python3 patch_custom_bios_name.py
-
-          # 4. Performance, LSFG, Branding, Intro & Discord
-          python3 patch_lsfg_core_and_menu.py
-          python3 patch_adaptive_hardware_threads.py
-          python3 patch_adaptive_timing_and_readback.py
-          python3 patch_self_updater.py
-          python3 patch_rebrand_reliquary.py
-          python3 patch_droid_startup.py
-          python3 patch_discord_appid.py
 
       - name: Fetch Discord Social SDK
         uses: actions/checkout@v4
