@@ -2,29 +2,27 @@ package com.armsx2.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-val ArmsBlue = Color(0xFF4C8DFF)
-val ArmsBlueBright = Color(0xFF73A8FF)
-val ArmsCyan = Color(0xFF48D7F0)
-val ArmsViolet = Color(0xFF8B7CFF)
+// PCSX2 Reliquary Qt Dark Fusion Accents
+val ArmsBlue = Color(0xFF3B82F6)
+val ArmsBlueBright = Color(0xFF60A5FA)
+val ArmsCyan = Color(0xFF38BDF8)
+val ArmsViolet = Color(0xFF818CF8)
 
-// Night palette leans on the OG ARMSX2 blue — a deep navy rather than near-black —
-// so the backdrop scrim, cards, toolbar and search field all read blue (matching
-// vivi's mockups). Kept dark/desaturated so covers still pop; tune the ramp here.
-val NightBackground = Color(0xFF0A1C36)
-val NightSurface = Color(0xFF13284A)
-val NightSurfaceRaised = Color(0xFF1A3357)
-val NightOutline = Color(0xFF2F4E76)
-val NightText = Color(0xFFF2F6FF)
-val NightTextMuted = Color(0xFF9BAAC0)
+// PCSX2 Qt Dark Fusion Surfaces (crisp slate-charcoal desktop panels & 1dp dividers)
+val NightBackground = Color(0xFF14171D)
+val NightSurface = Color(0xFF1C2029)
+val NightSurfaceRaised = Color(0xFF252B37)
+val NightOutline = Color(0xFF343D4E)
+val NightText = Color(0xFFF1F5F9)
+val NightTextMuted = Color(0xFF94A3B8)
 
-val DayBackground = Color(0xFFF4F7FC)
+val DayBackground = Color(0xFFF1F5F9)
 val DaySurface = Color(0xFFFFFFFF)
-val DaySurfaceRaised = Color(0xFFEAF0F9)
-val DayOutline = Color(0xFFC7D3E4)
-val DayText = Color(0xFF111722)
-val DayTextMuted = Color(0xFF53647B)
+val DaySurfaceRaised = Color(0xFFE2E8F0)
+val DayOutline = Color(0xFFCBD5E1)
+val DayText = Color(0xFF0F172A)
+val DayTextMuted = Color(0xFF475569)
 
-val Success = Color(0xFF51D79A)
-val Warning = Color(0xFFFFC857)
-val Danger = Color(0xFFFF6B7A)
-
+val Success = Color(0xFF3DDC84)
+val Warning = Color(0xFFF59E0B)
+val Danger = Color(0xFFEF4444)
