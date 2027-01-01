@@ -24,14 +24,16 @@ for root, _, files in os.walk(base + "java"):
                 code,
                 count=1,
             )
+
         if "MainActivityRuntime.kt" in fpath and "isInPictureInPictureMode" in code:
-        if "var isInPictureInPictureMode" not in code:
+            if "var isInPictureInPictureMode" not in code:
                 code = re.sub(
                     r'(class\s+MainActivityRuntime\b[^{]*\{)',
                     r'\1\n    var isInPictureInPictureMode: Boolean = false\n',
                     code,
                     count=1,
                 )
+
         if code != orig:
             open(fpath, "w", encoding="utf-8").write(code)
             print(f"[PiP] Updated PiP flag in {fpath}")
