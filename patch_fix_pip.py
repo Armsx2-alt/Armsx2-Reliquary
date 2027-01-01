@@ -32,7 +32,9 @@ for root, _, files in os.walk(base + "java"):
                     code,
                     count=1,
                 )
-
+        if code != orig:
+            open(fpath, "w", encoding="utf-8").write(code)
+            print(f"[PiP] Updated PiP flag in {fpath}")
 
 # 2. Separate log window (split-screen / pop-up view), like the PCSX2 console on Windows
 with open(base + "java/com/armsx2/LogActivity.kt", "w", encoding="utf-8") as f:
