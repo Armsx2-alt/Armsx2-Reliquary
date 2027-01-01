@@ -462,14 +462,14 @@ static bool ReliquaryDetectHostSubnet(std::array<u8, 4>& outPs2Ip, std::array<u8
 
 static void ReliquaryEnsureAndroidDev9Net()
 {
-    if (config.EthApi == static_cast<decltype(config.EthApi)>(4) ||
-        config.EthApi == static_cast<decltype(config.EthApi)>(0))
+    if (EmuConfig.DEV9.EthApi == static_cast<decltype(EmuConfig.DEV9.EthApi)>(4) ||
+        EmuConfig.DEV9.EthApi == static_cast<decltype(EmuConfig.DEV9.EthApi)>(0))
     {
-        Console.WriteLn("[DEV9-AutoNet] Remapping EthApi=%d -> 5 (User-Mode NAT) for Android.", static_cast<int>(config.EthApi));
-        config.EthApi = static_cast<decltype(config.EthApi)>(5);
+        Console.WriteLn("[DEV9-AutoNet] Remapping EthApi=%d -> 5 (User-Mode NAT) for Android.", static_cast<int>(EmuConfig.DEV9.EthApi));
+        EmuConfig.DEV9.EthApi = static_cast<decltype(EmuConfig.DEV9.EthApi)>(5);
     }
 
-    config.InterceptDHCP = true;
+    EmuConfig.DEV9.InterceptDHCP = true;
 
     auto isZeroIp = [](const std::array<u8, 4>& ip) {
         return ip[0] == 0 && ip[1] == 0 && ip[2] == 0 && ip[3] == 0;
@@ -478,40 +478,40 @@ static void ReliquaryEnsureAndroidDev9Net()
     std::array<u8, 4> detIp{}, detMask{}, detGw{};
     if (ReliquaryDetectHostSubnet(detIp, detMask, detGw))
     {
-        if (isZeroIp(config.PS2IP) || (config.PS2IP[0] == 192 && config.PS2IP[1] == 168 && config.PS2IP[2] == 1 && config.PS2IP[3] == 10))
+        if (isZeroIp(EmuConfig.DEV9.PS2IP) || (EmuConfig.DEV9.PS2IP[0] == 192 && EmuConfig.DEV9.PS2IP[1] == 168 && EmuConfig.DEV9.PS2IP[2] == 1 && EmuConfig.DEV9.PS2IP[3] == 10))
         {
-  config.PS2IP = detIp;
-  config.Mask = detMask;
-  config.Gateway = detGw;
+  EmuConfig.DEV9.PS2IP = detIp;
+  EmuConfig.DEV9.Mask = detMask;
+  EmuConfig.DEV9.Gateway = detGw;
         }
     }
     else
     {
-        if (isZeroIp(config.PS2IP))
-  config.PS2IP = {10, 0, 2, 15};
-        if (isZeroIp(config.Mask))
-  config.Mask = {255, 255, 255, 0};
-        if (isZeroIp(config.Gateway))
-  config.Gateway = {10, 0, 2, 2};
+        if (isZeroIp(EmuConfig.DEV9.PS2IP))
+  EmuConfig.DEV9.PS2IP = {10, 0, 2, 15};
+        if (isZeroIp(EmuConfig.DEV9.Mask))
+  EmuConfig.DEV9.Mask = {255, 255, 255, 0};
+        if (isZeroIp(EmuConfig.DEV9.Gateway))
+  EmuConfig.DEV9.Gateway = {10, 0, 2, 2};
     }
 
-    if (isZeroIp(config.DNS1))
-        config.DNS1 = {1, 1, 1, 1};
-    if (isZeroIp(config.DNS2))
-        config.DNS2 = {8, 8, 8, 8};
+    if (isZeroIp(EmuConfig.DEV9.DNS1))
+        EmuConfig.DEV9.DNS1 = {1, 1, 1, 1};
+    if (isZeroIp(EmuConfig.DEV9.DNS2))
+        EmuConfig.DEV9.DNS2 = {8, 8, 8, 8};
 
     Console.WriteLn("[DEV9-AutoNet] DHCP Active: PS2IP=%u.%u.%u.%u Mask=%u.%u.%u.%u GW=%u.%u.%u.%u DNS1=%u.%u.%u.%u",
-        config.PS2IP[0], config.PS2IP[1], config.PS2IP[2], config.PS2IP[3],
-        config.Mask[0], config.Mask[1], config.Mask[2], config.Mask[3],
-        config.Gateway[0], config.Gateway[1], config.Gateway[2], config.Gateway[3],
-        config.DNS1[0], config.DNS1[1], config.DNS1[2], config.DNS1[3]);
+        EmuConfig.DEV9.PS2IP[0], EmuConfig.DEV9.PS2IP[1], EmuConfig.DEV9.PS2IP[2], EmuConfig.DEV9.PS2IP[3],
+        EmuConfig.DEV9.Mask[0], EmuConfig.DEV9.Mask[1], EmuConfig.DEV9.Mask[2], EmuConfig.DEV9.Mask[3],
+        EmuConfig.DEV9.Gateway[0], EmuConfig.DEV9.Gateway[1], EmuConfig.DEV9.Gateway[2], EmuConfig.DEV9.Gateway[3],
+        EmuConfig.DEV9.DNS1[0], EmuConfig.DEV9.DNS1[1], EmuConfig.DEV9.DNS1[2], EmuConfig.DEV9.DNS1[3]);
 }
 #endif
 
 s32 DEV9open()
 {
 #ifdef __ANDROID__
-	if (config.EthEnable)
+	if (EmuConfig.DEV9.EthEnable)
 		ReliquaryEnsureAndroidDev9Net();
 #endif
 
