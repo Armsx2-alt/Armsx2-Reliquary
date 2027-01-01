@@ -1,17 +1,14 @@
 #!/usr/bin/env python3
 """
-Overlays a PS1-inspired, futuristic Android 'Droid' startup sequence with synthesized
-audio on BootSplashActivity's window without altering BootSplashActivity's internal state.
+Replaces the Android 12+ splash/launcher foreground vector with the Droid Relic emblem
+and mounts a PS1-inspired 'ARMSX2-RELIQUARY' ('DROID CORE // INITIALIZED') startup
+overlay + synthesized chime directly inside Main.kt on cold launch.
 """
 import re
 from pathlib import Path
 
 RES = Path("src/platforms/android/app/src/main/res")
 JAVA = Path("src/platforms/android/app/src/main/java")
-
-# 1. Create Droid Relic VectorDrawable for Android 12+ system splash & adaptive icon foreground
-drawable_dir = RES / "drawable"
-drawable_dir.mkdir(parents=True, exist_ok=True)
 
 dot = chr(46)
 android_ns = f"http://schemas{dot}android{dot}com/apk/res/android"
@@ -38,25 +35,43 @@ vector_xml = f'''<?xml version="1.0" encoding="utf-8"?>
         android:pathData="M36,52 L72,52 L68,56 L40,56 Z" />
 </vector>
 '''
-(drawable_dir / "reliquary_droid_logo.xml").write_text(vector_xml, encoding="utf-8")
+
+# 1. Write reliquary_droid_logo.xml and overwrite ic_launcher_foreground.xml for Android 12+ splash
+for sub in ("drawable", "drawable-v24", "drawable-anydpi-v24"):
+    d = RES / sub
+    if d.exists() or sub == "drawable":
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "reliquary_droid_logo.xml").write_text(vector_xml, encoding="utf-8")
+        fg = d / "ic_launcher_foreground.xml"
+        if fg.exists() or sub == "drawable":
+            fg.write_text(vector_xml, encoding="utf-8")
+            print(f"[DroidStartup] Replaced {fg}")
 
 for xml in RES.rglob("*.xml"):
-    if xml.name == "reliquary_droid_logo.xml":
+    if xml.name in ("reliquary_droid_logo.xml", "ic_launcher_foreground.xml"):
         continue
     try:
         code = xml.read_text(encoding="utf-8")
     except Exception:
         continue
-    orig = code
-    if "ic_launcher_foreground" in code or "windowSplashScreenAnimatedIcon" in code:
-        code = code.replace("@drawable/ic_launcher_foreground", "@drawable/reliquary_droid_logo")
-        code = code.replace("@mipmap/ic_launcher_foreground", "@drawable/reliquary_droid_logo")
-    if code != orig:
-        xml.write_text(code, encoding="utf-8")
+    if "windowSplashScreenAnimatedIcon" in code:
+        new_code = re.sub(
+            r'(<item\s+name="android:windowSplashScreenAnimatedIcon">)[^<]+(</item>)',
+            r'\1@drawable/reliquary_droid_logo\2',
+            code,
+        )
+        if new_code != code:
+            xml.write_text(new_code, encoding="utf-8")
+            print(f"[DroidStartup] Updated splash icon in {xml}")
 
-# 2. Attach Droid startup overlay onto BootSplashActivity window safely via addContentView
-DROID_OVERLAY_HELPER = '''
+# 2. Mount Droid startup overlay inside Main.kt on cold launch (savedInstanceState == null)
+DROID_MAIN_HELPER = '''
+private var reliquaryStartupPlayed = false
+
 private fun attachDroidStartupOverlay() {
+    if (reliquaryStartupPlayed) return
+    reliquaryStartupPlayed = true
+
     Thread {
         try {
             val sampleRate = 22050
@@ -107,6 +122,8 @@ private fun attachDroidStartupOverlay() {
     val root = android.widget.FrameLayout(this).apply {
         setBackgroundColor(0xFF05080F.toInt())
         elevation = 999f
+        isClickable = true
+        isFocusable = true
     }
     val box = android.widget.LinearLayout(this).apply {
         orientation = android.widget.LinearLayout.VERTICAL
@@ -150,13 +167,24 @@ private fun attachDroidStartupOverlay() {
             android.view.Gravity.CENTER
         )
     )
-    addContentView(
-        root,
-        android.view.ViewGroup.LayoutParams(
-            android.view.ViewGroup.LayoutParams.MATCH_PARENT,
-            android.view.ViewGroup.LayoutParams.MATCH_PARENT
+    val decor = window?.decorView as? android.view.ViewGroup
+    if (decor != null) {
+        decor.addView(
+            root,
+            android.view.ViewGroup.LayoutParams(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT
+            )
         )
-    )
+    } else {
+        addContentView(
+            root,
+            android.view.ViewGroup.LayoutParams(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        )
+    }
     val dismiss = Runnable {
         root.animate().alpha(0f).setDuration(250L).withEndAction {
             (root.parent as? android.view.ViewGroup)?.removeView(root)
@@ -169,21 +197,22 @@ private fun attachDroidStartupOverlay() {
         .start()
     title.animate().alpha(1f).setStartDelay(650L).setDuration(550L).start()
     sub.animate().alpha(0.9f).setStartDelay(900L).setDuration(450L).start()
-    root.postDelayed(dismiss, 2200L)
+    root.postDelayed(dismiss, 2300L)
 }
 '''
 
-for kt in JAVA.rglob("*BootSplash*.kt"):
-    code = kt.read_text(encoding="utf-8")
+main_kt = JAVA / "com/armsx2/Main.kt"
+if main_kt.exists():
+    code = main_kt.read_text(encoding="utf-8")
     if "attachDroidStartupOverlay" not in code:
         last_brace = code.rfind("}")
         if last_brace != -1:
-            code = code[:last_brace] + DROID_OVERLAY_HELPER + "\n}\n"
+            code = code[:last_brace] + DROID_MAIN_HELPER + "\n}\n"
             code = re.sub(
                 r'(super\.onCreate\([^)]*\))',
-                r'\1\n        attachDroidStartupOverlay()',
+                r'\1\n        window?.decorView?.post { attachDroidStartupOverlay() }',
                 code,
                 count=1,
             )
-            kt.write_text(code, encoding="utf-8")
-            print(f"[DroidStartup] Attached Droid startup overlay to {kt}")
+            main_kt.write_text(code, encoding="utf-8")
+            print(f"[DroidStartup] Mounted Droid startup overlay in {main_kt}")
