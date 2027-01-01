@@ -19,7 +19,7 @@ jobs:
           repository: ARMSX2/ARMSX2
           ref: 8eb38b7168cc6704c63cd407e450f3fa48420a79
           path: src
-          fetch-depth: 0
+          fetch-depth: 1
 
       - name: Fetch Discord Social SDK
         uses: actions/checkout@v4
@@ -27,6 +27,7 @@ jobs:
           repository: Armsx2-alt/discord-sdk-private
           token: ${{ secrets.DISCORD_SDK_TOKEN }}
           path: discord-sdk
+
       - name: Stage Discord Social SDK for Gradle & CMake
         run: |
           sudo apt-get update && sudo apt-get install -y ffmpeg
@@ -35,8 +36,6 @@ jobs:
           unzip -j -o discord-sdk/discord_partner_sdk.aar "jni/arm64-v8a/*.so" -d discord-sdk/lib/arm64-v8a/ 2>/dev/null || true
           ls -la discord-sdk discord-sdk/lib/arm64-v8a src/platforms/android/app/libs
 
-
-      
       - name: Apply Core, DEV9 & UI Patches
         run: |
           if [ -f armsx2-magicgate.patch ]; then
@@ -85,11 +84,22 @@ jobs:
               python3 "$script" || echo "::warning file=$script::[PATCH-WARN] $script failed"
             fi
           done
-          
+
       - name: Export updated patch
         run: |
           git -C src add -N .
           git -C src diff > armsx2-magicgate-fixed.patch
+
+      - name: Freeze patched source into repository
+        run: |
+          rm -rf src/.git
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@https://github.com"
+          git add -f src
+          if ! git diff --cached --quiet; then
+            git commit -m "Freeze patched Armsx2-Reliquary source tree"
+            git push origin HEAD:main
+          fi
 
       - uses: actions/setup-java@v4
         with:
