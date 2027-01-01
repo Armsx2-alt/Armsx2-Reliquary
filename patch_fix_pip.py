@@ -27,13 +27,7 @@ for root, _, files in os.walk(base + "java"):
 
         if "MainActivityRuntime.kt" in fpath and "isInPictureInPictureMode" in code:
             if "var isInPictureInPictureMode" not in code and "val isInPictureInPictureMode" not in code:
-                code = re.sub(
-                    r'(^package\s+[^\n]+\n)',
-                    r'\1\nvar isInPictureInPictureMode: Boolean = false\n',
-                    code,
-                    count=1,
-                    flags=re.MULTILINE,
-                )
+                code = code.rstrip() + "\n\nvar isInPictureInPictureMode: Boolean = false\n"
 
         if code != orig:
             open(fpath, "w", encoding="utf-8").write(code)
