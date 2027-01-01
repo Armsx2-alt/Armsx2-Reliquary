@@ -60,8 +60,7 @@ jobs:
             patch_self_updater.py \
             patch_rebrand_reliquary.py \
             patch_droid_startup.py \
-            patch_discord_appid.py \
-            patch_custom_bios_name.py
+            patch_discord_appid.py
           do
             if [ -f "$script" ]; then
               python3 "$script" || echo "::warning file=$script::[PATCH-WARN] $script failed"
