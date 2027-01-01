@@ -31,13 +31,7 @@ jobs:
             patch_armsx2.py \
             patch_fix_pip.py \
             patch_mc_magicgate.py \
-            for script in \
-            patch_armsx2.py \
-            patch_fix_pip.py \
-            patch_mc_magicgate.py \
             patch_mc_card_auth.py \
-            patch_benchmark_spoof.py \
-            patch_utility_discs.py \
             patch_benchmark_spoof.py \
             patch_utility_discs.py \
             patch_fix_dev9.py \
