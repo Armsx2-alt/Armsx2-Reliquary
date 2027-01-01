@@ -355,40 +355,54 @@ for kt in UI_DIR.rglob("*.kt"):
 
 (PKG_DIR / "ReliquaryHddWizard.kt").write_text(WIZARD_KT, encoding="utf-8")
 
-SETTINGS_BUTTON_CODE = '''
-                    androidx.compose.material3.OutlinedButton(
+# 2. Hook "Custom HDD Wizard" into the OPTIONS navigation drawer (right after "Memory Cards")
+DRAWER_ITEM_CODE = '''
+                    NavigationDrawerItem(
+                        label = { Text("Custom HDD Wizard") },
+                        selected = false,
                         onClick = {
                             com.armsx2.ReliquaryHddWizard.launch(context)
                         },
-                        modifier = androidx.compose.ui.Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 6.dp)
-                    ) {
-                        androidx.compose.material3.Text("Create / Format Custom HDD Image (Wizard)")
-                    }
+                        icon = {
+                            Icon(
+                                imageVector = Icons.Default.Storage,
+                                contentDescription = "Custom HDD Wizard"
+                            )
+                        },
+                        modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding)
+                    )
 '''
 
-patched_ui = 0
+patched_drawer = 0
 for kt in UI_DIR.rglob("*.kt"):
     code = kt.read_text(encoding="utf-8")
-    if "Enable DEV9 Virtual HDD" in code and "ReliquaryHddWizard" not in code:
+    if '"Memory Cards"' in code and "ReliquaryHddWizard" not in code:
         updated, count = re.subn(
-            r"(Saved here, so it won't reset on reboot\.[^\n]*\n\s*\))",
-            r"\1\n" + SETTINGS_BUTTON_CODE,
+            r'("Memory Cards"[\s\S]*?\n\s*\))',
+            r'\1\n' + DRAWER_ITEM_CODE,
             code,
             count=1,
         )
-        if count == 0:
-            updated, count = re.subn(
-                r'("Enable DEV9 Virtual HDD"[^\n]*\n)',
-                r"\1" + SETTINGS_BUTTON_CODE,
-                code,
-                count=1,
-            )
         if count > 0:
             kt.write_text(updated, encoding="utf-8")
-            print(f"[HddWizard] Added wizard button to Virtual hard disk panel in {kt}")
-            patched_ui += 1
+            print(f"[HddWizard] Added Custom HDD Wizard to OPTIONS drawer in {kt}")
+            patched_drawer += 1
 
-print(f"[HddWizard] Complete (UI files patched: {patched_ui})")
+# 3. Also add "CREATE HDD" pill inside DEV9 TOOLS [+] menu in Main.kt
+main_kt = PKG_DIR / "Main.kt"
+if main_kt.exists():
+    m_code = main_kt.read_text(encoding="utf-8")
+    anchor = "        itemsBox.addView(hudBtn, itemLp)\n"
+    if anchor in m_code and "ReliquaryHddWizard" not in m_code:
+        pill = '''        itemsBox.addView(hudBtn, itemLp)
+
+        val createHddPillBtn = makePill().apply {
+            text = "CREATE HDD"
+            setTextColor(0xFF4ADE80.toInt())
+            setOnClickListener { ReliquaryHddWizard.launch(this@Main) }
+        }
+        itemsBox.addView(createHddPillBtn, itemLp)
+'''
+        main_kt.write_text(m_code.replace(anchor, pill, 1), encoding="utf-8")
+        print("[HddWizard] Added CREATE HDD pill to DEV9 TOOLS [+] menu")
 
