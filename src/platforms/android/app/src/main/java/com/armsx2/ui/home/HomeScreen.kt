@@ -643,7 +643,24 @@ fun HomeScreen(
             ) {
                 for (above in library.aboveGames) {
                     when (above) {
-                        LibraryItem.Toolbar -> item(span = { GridItemSpan(maxLineSpan) }) { libraryToolbar(false) }
+                        LibraryItem.Toolbar -> item(span = { GridItemSpan(maxLineSpan) }) {
+                  Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                      libraryToolbar(false)
+                      Pcsx2DesktopMenuStrip(
+                          onSystem = onOpenMenu,
+                          onStorage = { com.armsx2.ReliquaryStorageMenu.show(context) },
+                          onLog = {
+                              runCatching {
+                                  context.startActivity(
+                                      android.content.Intent(context, com.armsx2.LogActivity::class.java)
+                                  )
+                              }
+                          },
+                          onToggleView = { viewModel.toggleLayout() },
+                          layoutLabel = state.layout.name,
+                      )
+                  }
+              }
                         LibraryItem.Search -> item(span = { GridItemSpan(maxLineSpan) }) { librarySearch(Modifier.fillMaxWidth()) }
                         // A pill that opens a PadModal, NOT a DropdownMenu: a dropdown is its own focused
                         // window and swallows pad keys, which is exactly why the overflow menu beside it
@@ -1961,6 +1978,67 @@ private fun LibraryOverflowItem(
     )
 }
 
+
+@Composable
+private fun Pcsx2DesktopMenuStrip(
+    onSystem: () -> Unit,
+    onStorage: () -> Unit,
+    onLog: () -> Unit,
+    onToggleView: () -> Unit,
+    layoutLabel: String,
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(6.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+    ) {
+        Row(
+  modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp),
+  horizontalArrangement = Arrangement.spacedBy(6.dp),
+  verticalAlignment = Alignment.CenterVertically,
+        ) {
+  DesktopMenuChip("System", onSystem, Modifier.weight(1f))
+  DesktopMenuChip("HDD / USB", onStorage, Modifier.weight(1.15f), accent = true)
+  DesktopMenuChip("DEV9 Log", onLog, Modifier.weight(1f))
+  DesktopMenuChip("View: $layoutLabel", onToggleView, Modifier.weight(1.15f))
+        }
+    }
+}
+
+@Composable
+private fun DesktopMenuChip(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    accent: Boolean = false,
+) {
+    val bg = if (accent) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+   else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+    val border = if (accent) MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
+       else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+    val fg = if (accent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+    Surface(
+        onClick = onClick,
+        modifier = modifier.height(30.dp),
+        shape = RoundedCornerShape(5.dp),
+        color = bg,
+        border = BorderStroke(1.dp, border),
+    ) {
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 6.dp)) {
+  Text(
+      text = label,
+      color = fg,
+      style = MaterialTheme.typography.labelMedium,
+      fontWeight = FontWeight.SemiBold,
+      maxLines = 1,
+      softWrap = false,
+      overflow = TextOverflow.Ellipsis,
+  )
+        }
+    }
+}
+
 private enum class EmptyLibraryReason { Searching, NoFolders, Filtered, ScanFailed, NoGames }
 
 private fun LazyGridScope.emptyLibrary(reason: EmptyLibraryReason) {
@@ -2039,7 +2117,7 @@ private fun GameGridCard(
 private fun GameListCard(game: GameInfo, selected: Boolean, onClick: () -> Unit, onDetails: () -> Unit) {
     Surface(
         modifier = Modifier.fillMaxWidth().combinedClickable(onClick = onClick, onLongClick = onDetails),
-        shape = RoundedCornerShape(15.dp),
+        shape = RoundedCornerShape(8.dp),
         color = MaterialTheme.colorScheme.surface.copy(alpha = LibraryChromePreferences.libraryOpacity.value / 100f),
         // Same contrast problem as coverFrame: primary-on-themed-background disappears when the
         // two share a hue. A thicker stroke blended toward inverseSurface keeps it readable on

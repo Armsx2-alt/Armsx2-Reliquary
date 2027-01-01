@@ -122,9 +122,9 @@ fun ArmsLogo(modifier: Modifier = Modifier, showWordmark: Boolean = true, iconSi
         // The ARMSX2 tower mark (bagas's logo), circle-cropped so its dark square
         // corners don't show — matches the round hero render.
         Image(
-            painter = painterResource(id = R.drawable.savetowerforeground),
+            painter = painterResource(id = R.drawable.reliquary_droid_logo),
             contentDescription = "Armsx2-Reliquary",
-            modifier = Modifier.size(iconSize).clip(CircleShape),
+            modifier = Modifier.size(iconSize).clip(RoundedCornerShape(8.dp)),
         )
         if (showWordmark) {
             Spacer(Modifier.width(12.dp))
@@ -177,7 +177,7 @@ fun ArmsTopBar(
                 top = if (bottomEdge) 4.dp else topInset + 8.dp,
                 bottom = if (bottomEdge) navBarPadding + 8.dp else 4.dp,
             ),
-        shape = RoundedCornerShape(26.dp),
+        shape = RoundedCornerShape(8.dp),
         // Custom bar colour when set, otherwise the theme surface (unchanged default).
         color = com.armsx2.ui.theme.LibraryChromePreferences.barColor.value
             .takeIf { it != 0 }?.let { Color(it) } ?: MaterialTheme.colorScheme.surface,
@@ -222,7 +222,7 @@ fun GlassPanel(
     contentPadding: Dp = 16.dp,
     content: @Composable () -> Unit,
 ) {
-    val panelShape = RoundedCornerShape(28.dp)
+    val panelShape = RoundedCornerShape(8.dp)
     val panelColor = MaterialTheme.colorScheme.surface
     Surface(
         modifier = modifier.clip(panelShape),

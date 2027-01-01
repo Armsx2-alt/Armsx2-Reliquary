@@ -2,13 +2,11 @@ package com.armsx2.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// PCSX2 Reliquary Qt Dark Fusion Accents
 val ArmsBlue = Color(0xFF3B82F6)
 val ArmsBlueBright = Color(0xFF60A5FA)
 val ArmsCyan = Color(0xFF38BDF8)
 val ArmsViolet = Color(0xFF818CF8)
 
-// PCSX2 Qt Dark Fusion Surfaces (crisp slate-charcoal desktop panels & 1dp dividers)
 val NightBackground = Color(0xFF14171D)
 val NightSurface = Color(0xFF1C2029)
 val NightSurfaceRaised = Color(0xFF252B37)
