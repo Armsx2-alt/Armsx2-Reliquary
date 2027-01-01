@@ -1,218 +1,42 @@
 #!/usr/bin/env python3
 """
-Replaces the Android 12+ splash/launcher foreground vector with the Droid Relic emblem
-and mounts a PS1-inspired 'ARMSX2-RELIQUARY' ('DROID CORE // INITIALIZED') startup
-overlay + synthesized chime directly inside Main.kt on cold launch.
+Generates a custom PS1/Droid-inspired MP4 intro video via ffmpeg and replaces
+ARMSX2's bundled intro video in res/raw and assets.
 """
-import re
+import subprocess
 from pathlib import Path
 
-RES = Path("src/platforms/android/app/src/main/res")
-JAVA = Path("src/platforms/android/app/src/main/java")
+RES_RAW = Path("src/platforms/android/app/src/main/res/raw")
+ASSETS = Path("src/platforms/android/app/src/main/assets")
+OUT_MP4 = Path("/tmp/reliquary_intro.mp4")
 
-dot = chr(46)
-android_ns = f"http://schemas{dot}android{dot}com/apk/res/android"
+cmd = [
+    "ffmpeg", "-y",
+    "-f", "lavfi", "-i", "color=c=0x05080F:s=1280x720:d=2.6:r=60",
+    "-f", "lavfi", "-i", "sine=frequency=146.83:duration=2.6",
+    "-f", "lavfi", "-i", "sine=frequency=220.00:duration=2.6",
+    "-f", "lavfi", "-i", "sine=frequency=293.66:duration=2.6",
+    "-filter_complex",
+    "[0:v]drawbox=x=440:y=160:w=400:h=400:color=0x38BDF8@0.35:t=4,"
+    "drawbox=x=470:y=190:w=340:h=340:color=0x3DDC84@0.55:t=3,"
+    "drawtext=text='ARMSX2-RELIQUARY':fontcolor=0x3DDC84:fontsize=52:x=(w-text_w)/2:y=(h-text_h)/2-20:alpha='if(lt(t,0.4),0,min(1,(t-0.4)/0.5))',"
+    "drawtext=text='DROID CORE // INITIALIZED':fontcolor=0x38BDF8:fontsize=24:x=(w-text_w)/2:y=(h-text_h)/2+45:alpha='if(lt(t,0.8),0,min(1,(t-0.8)/0.4))',"
+    "fade=t=in:st=0:d=0.3,fade=t=out:st=2.2:d=0.4[v];"
+    "[1:a][2:a][3:a]amix=inputs=3:duration=first,afade=t=in:st=0:d=0.2,afade=t=out:st=1.8:d=0.8,volume=0.35[a]",
+    "-map", "[v]", "-map", "[a]",
+    "-c:v", "libx264", "-pix_fmt", "yuv420p",
+    "-c:a", "aac", "-b:a", "128k",
+    str(OUT_MP4)
+]
 
-vector_xml = f'''<?xml version="1.0" encoding="utf-8"?>
-<vector xmlns:android="{android_ns}"
-    android:width="108dp"
-    android:height="108dp"
-    android:viewportWidth="108"
-    android:viewportHeight="108">
-    <path
-        android:fillColor="#070B14"
-        android:strokeColor="#38BDF8"
-        android:strokeWidth="2.5"
-        android:pathData="M54,14 L88,34 L88,74 L54,94 L20,74 L20,34 Z" />
-    <path
-        android:fillColor="#3DDC84"
-        android:pathData="M54,22 L78,52 L54,46 L30,52 Z" />
-    <path
-        android:fillColor="#0EA5E9"
-        android:pathData="M54,86 L78,56 L54,62 L30,56 Z" />
-    <path
-        android:fillColor="#E0F2FE"
-        android:pathData="M36,52 L72,52 L68,56 L40,56 Z" />
-</vector>
-'''
+subprocess.run(cmd, check=True)
 
-# 1. Write reliquary_droid_logo.xml and overwrite ic_launcher_foreground.xml for Android 12+ splash
-for sub in ("drawable", "drawable-v24", "drawable-anydpi-v24"):
-    d = RES / sub
-    if d.exists() or sub == "drawable":
-        d.mkdir(parents=True, exist_ok=True)
-        (d / "reliquary_droid_logo.xml").write_text(vector_xml, encoding="utf-8")
-        fg = d / "ic_launcher_foreground.xml"
-        if fg.exists() or sub == "drawable":
-            fg.write_text(vector_xml, encoding="utf-8")
-            print(f"[DroidStartup] Replaced {fg}")
+replaced = 0
+for folder in (RES_RAW, ASSETS):
+    if folder.exists():
+        for mp4 in folder.rglob("*.mp4"):
+            mp4.write_bytes(OUT_MP4.read_bytes())
+            print(f"[DroidIntro] Replaced intro video: {mp4}")
+            replaced += 1
 
-for xml in RES.rglob("*.xml"):
-    if xml.name in ("reliquary_droid_logo.xml", "ic_launcher_foreground.xml"):
-        continue
-    try:
-        code = xml.read_text(encoding="utf-8")
-    except Exception:
-        continue
-    if "windowSplashScreenAnimatedIcon" in code:
-        new_code = re.sub(
-            r'(<item\s+name="android:windowSplashScreenAnimatedIcon">)[^<]+(</item>)',
-            r'\1@drawable/reliquary_droid_logo\2',
-            code,
-        )
-        if new_code != code:
-            xml.write_text(new_code, encoding="utf-8")
-            print(f"[DroidStartup] Updated splash icon in {xml}")
-
-# 2. Mount Droid startup overlay inside Main.kt on cold launch (savedInstanceState == null)
-DROID_MAIN_HELPER = '''
-private var reliquaryStartupPlayed = false
-
-private fun attachDroidStartupOverlay() {
-    if (reliquaryStartupPlayed) return
-    reliquaryStartupPlayed = true
-
-    Thread {
-        try {
-            val sampleRate = 22050
-            val durationSec = 1.6
-            val numSamples = (sampleRate * durationSec).toInt()
-            val buffer = ShortArray(numSamples)
-            val freqs = doubleArrayOf(146.83, 220.00, 293.66, 369.99, 440.00)
-            for (i in 0 until numSamples) {
-                val t = i.toDouble() / sampleRate
-                val attack = (t / 0.18).coerceIn(0.0, 1.0)
-                val decay = kotlin.math.exp(-1.6 * (t - 0.18).coerceAtLeast(0.0))
-                val env = attack * decay
-                var sample = 0.0
-                for ((idx, f) in freqs.withIndex()) {
-                    val phaseDelay = idx * 0.05
-                    if (t >= phaseDelay) {
-                        sample += kotlin.math.sin(2.0 * kotlin.math.PI * f * (t - phaseDelay)) * (1.0 / (idx + 1.4))
-                    }
-                }
-                buffer[i] = (sample * env * 9000.0).toInt().coerceIn(-32767, 32767).toShort()
-            }
-            val audioTrack = android.media.AudioTrack.Builder()
-                .setAudioAttributes(
-                    android.media.AudioAttributes.Builder()
-                        .setUsage(android.media.AudioAttributes.USAGE_GAME)
-                        .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                        .build()
-                )
-                .setAudioFormat(
-                    android.media.AudioFormat.Builder()
-                        .setEncoding(android.media.AudioFormat.ENCODING_PCM_16BIT)
-                        .setSampleRate(sampleRate)
-                        .setChannelMask(android.media.AudioFormat.CHANNEL_OUT_MONO)
-                        .build()
-                )
-                .setBufferSizeInBytes(buffer.size * 2)
-                .setTransferMode(android.media.AudioTrack.MODE_STATIC)
-                .build()
-            audioTrack.write(buffer, 0, buffer.size)
-            audioTrack.play()
-            Thread.sleep(1650L)
-            audioTrack.release()
-        } catch (_: Exception) {
-        }
-    }.start()
-
-    val density = resources.displayMetrics.density
-    val root = android.widget.FrameLayout(this).apply {
-        setBackgroundColor(0xFF05080F.toInt())
-        elevation = 999f
-        isClickable = true
-        isFocusable = true
-    }
-    val box = android.widget.LinearLayout(this).apply {
-        orientation = android.widget.LinearLayout.VERTICAL
-        gravity = android.view.Gravity.CENTER
-    }
-    val logo = android.widget.ImageView(this).apply {
-        setImageResource(com.armsx2.R.drawable.reliquary_droid_logo)
-        scaleX = 0.35f
-        scaleY = 0.35f
-        alpha = 0f
-        rotation = -45f
-    }
-    val title = android.widget.TextView(this).apply {
-        text = "ARMSX2-RELIQUARY"
-        setTextColor(0xFF3DDC84.toInt())
-        textSize = 22f
-        typeface = android.graphics.Typeface.MONOSPACE
-        letterSpacing = 0.18f
-        gravity = android.view.Gravity.CENTER
-        alpha = 0f
-        setPadding(0, (24 * density).toInt(), 0, (6 * density).toInt())
-    }
-    val sub = android.widget.TextView(this).apply {
-        text = "DROID CORE // INITIALIZED"
-        setTextColor(0xFF38BDF8.toInt())
-        textSize = 11f
-        typeface = android.graphics.Typeface.MONOSPACE
-        letterSpacing = 0.25f
-        gravity = android.view.Gravity.CENTER
-        alpha = 0f
-    }
-    val size = (148 * density).toInt()
-    box.addView(logo, android.widget.LinearLayout.LayoutParams(size, size))
-    box.addView(title)
-    box.addView(sub)
-    root.addView(
-        box,
-        android.widget.FrameLayout.LayoutParams(
-            android.widget.FrameLayout.LayoutParams.WRAP_CONTENT,
-            android.widget.FrameLayout.LayoutParams.WRAP_CONTENT,
-            android.view.Gravity.CENTER
-        )
-    )
-    val decor = window?.decorView as? android.view.ViewGroup
-    if (decor != null) {
-        decor.addView(
-            root,
-            android.view.ViewGroup.LayoutParams(
-                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
-                android.view.ViewGroup.LayoutParams.MATCH_PARENT
-            )
-        )
-    } else {
-        addContentView(
-            root,
-            android.view.ViewGroup.LayoutParams(
-                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
-                android.view.ViewGroup.LayoutParams.MATCH_PARENT
-            )
-        )
-    }
-    val dismiss = Runnable {
-        root.animate().alpha(0f).setDuration(250L).withEndAction {
-            (root.parent as? android.view.ViewGroup)?.removeView(root)
-        }.start()
-    }
-    root.setOnClickListener { dismiss.run() }
-    logo.animate().alpha(1f).scaleX(1f).scaleY(1f).rotation(0f)
-        .setDuration(750L)
-        .setInterpolator(android.view.animation.OvershootInterpolator(1.2f))
-        .start()
-    title.animate().alpha(1f).setStartDelay(650L).setDuration(550L).start()
-    sub.animate().alpha(0.9f).setStartDelay(900L).setDuration(450L).start()
-    root.postDelayed(dismiss, 2300L)
-}
-'''
-
-main_kt = JAVA / "com/armsx2/Main.kt"
-if main_kt.exists():
-    code = main_kt.read_text(encoding="utf-8")
-    if "attachDroidStartupOverlay" not in code:
-        last_brace = code.rfind("}")
-        if last_brace != -1:
-            code = code[:last_brace] + DROID_MAIN_HELPER + "\n}\n"
-            code = re.sub(
-                r'(super\.onCreate\([^)]*\))',
-                r'\1\n        window?.decorView?.post { attachDroidStartupOverlay() }',
-                code,
-                count=1,
-            )
-            main_kt.write_text(code, encoding="utf-8")
-            print(f"[DroidStartup] Mounted Droid startup overlay in {main_kt}")
+print(f"[DroidIntro] Total intro MP4 files replaced: {replaced}")
