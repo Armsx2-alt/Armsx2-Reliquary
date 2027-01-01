@@ -347,7 +347,7 @@ for kt in UI_DIR.rglob("*.kt"):
                 if (!foundEnable) lines.add("HddEnable = true")
                 if (!foundFile) lines.add("HddFile = $fullPath")
             }
-            ini.writeText(lines.joinToString("\n") + "\n")
+            ini.writeText(lines.joinToString("\\n") + "\\n")
         }
     }
 }
