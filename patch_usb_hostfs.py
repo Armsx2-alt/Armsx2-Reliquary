@@ -352,3 +352,18 @@ if main_kt.exists():
         )
         main_kt.write_text(code, encoding="utf-8")
         print("[StorageMenu] Attached floating HDD / USB button & auto-USB builder to Main.kt")
+
+for target_name in ("MainActivity.kt", "Main.kt"):
+    target_kt = PKG_DIR / target_name
+    if target_kt.exists():
+        code = target_kt.read_text(encoding="utf-8")
+        if "ReliquaryStorageMenu" not in code:
+            code = re.sub(
+                r'(super\.onCreate\([^)]*\))',
+                r'\1\n        ReliquaryStorageMenu.initOnMain(this)',
+                code,
+                count=1,
+            )
+            target_kt.write_text(code, encoding="utf-8")
+            print(f"[StorageMenu] Attached HDD / USB button & auto-USB builder to {target_kt}")
+
