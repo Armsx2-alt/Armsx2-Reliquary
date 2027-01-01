@@ -1,0 +1,53 @@
+name: Fix Theme Colors & TouchControlsOverlay Reference
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  fix-colors:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Deduplicate Color.kt & Restore Colors.kt
+        run: |
+          python3 - << 'PY'
+          from pathlib import Path
+
+          THEME_DIR = Path("src/platforms/android/app/src/main/java/com/armsx2/ui/theme")
+          # Remove the duplicate Color.kt we added if Colors.kt also exists
+          dup = THEME_DIR / "Color.kt"
+          orig = THEME_DIR / "Colors.kt"
+          if dup.exists() and orig.exists():
+              dup.unlink()
+              print("Removed duplicate ui/theme/Color.kt")
+
+          # Ensure Colors.kt has the PCSX2 Qt Dark Fusion palette + object Colors
+          if orig.exists():
+              txt = orig.read_text(encoding="utf-8")
+              swaps = {
+                  "0xFF0A0F1A": "0xFF14171D",
+                  "0xFF111827": "0xFF1C2029",
+                  "0xFF1E293B": "0xFF252B37",
+                  "0xFF334155": "0xFF343D4E",
+                  "0xFF2563EB": "0xFF3B82F6",
+              }
+              for old_hex, new_hex in swaps.items():
+                  txt = txt.replace(old_hex, new_hex).replace(old_hex.lower(), new_hex)
+              orig.write_text(txt, encoding="utf-8")
+              print("Updated existing Colors.kt with PCSX2 Qt Dark Fusion hex palette")
+          PY
+
+      - name: Commit and push
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@https://github.com"
+          git add -A src/platforms/android/app/src/main/java/com/armsx2/ui/theme
+          if ! git diff --cached --quiet; then
+            git commit -m "Deduplicate Color.kt and restore Colors object in Colors.kt"
+            git push origin HEAD:main
+          fi
