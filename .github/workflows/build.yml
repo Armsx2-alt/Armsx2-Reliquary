@@ -47,16 +47,19 @@ jobs:
             patch_dev9_log_53001.py \
             patch_usb.py \
             patch_usb_hostfs.py \
+            patch_reliquary_tools.py \
             patch_tools_menu.py \
             patch_pkt_stats_ui.py \
             patch_dev9_pills_and_log_toggle.py \
             patch_no_pause_and_menu_pill.py \
             patch_usb_keyboard_pill.py \
+            patch_fix_storage_crash.py \
             patch_setup_hdd_wizard.py \
             patch_custom_bios_name.py \
             patch_lsfg_core_and_menu.py \
             patch_adaptive_hardware_threads.py \
             patch_adaptive_timing_and_readback.py \
+            patch_wireguard_vpn.py \
             patch_self_updater.py \
             patch_rebrand_reliquary.py \
             patch_droid_startup.py \
