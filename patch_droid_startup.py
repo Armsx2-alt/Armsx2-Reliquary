@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """
-Replaces the Android 12+ splash icon and side-drawer header logo with the Droid Relic
-VectorDrawable, and generates a custom PS1/Droid MP4 intro video if ffmpeg is installed.
+Replaces the app launcher foreground/monochrome vectors, swaps the side-drawer
+and About screen blue crystal icon with reliquary_droid_logo, and generates a
+custom PS1/Droid MP4 intro video via ffmpeg.
 """
 import re
 import shutil
@@ -38,18 +39,19 @@ vector_xml = f'''<?xml version="1.0" encoding="utf-8"?>
 </vector>
 '''
 
-# 1. Write reliquary_droid_logo.xml and replace ic_launcher_foreground.xml
+# 1. Write reliquary_droid_logo.xml and overwrite foreground/monochrome vectors
 for sub in ("drawable", "drawable-v24", "drawable-anydpi-v24"):
     d = RES / sub
     if d.exists() or sub == "drawable":
         d.mkdir(parents=True, exist_ok=True)
         (d / "reliquary_droid_logo.xml").write_text(vector_xml, encoding="utf-8")
-        fg = d / "ic_launcher_foreground.xml"
-        if fg.exists() or sub == "drawable":
-            fg.write_text(vector_xml, encoding="utf-8")
-            print(f"[DroidStartup] Replaced {fg}")
+        for target_name in ("ic_launcher_foreground.xml", "ic_launcher_monochrome.xml"):
+            target_file = d / target_name
+            if target_file.exists() or sub == "drawable":
+                target_file.write_text(vector_xml, encoding="utf-8")
+                print(f"[DroidStartup] Replaced {target_file}")
 
-# 2. Swap side-drawer header logo in UI Kotlin files & raster *logo* assets
+# 2. Swap the blue crystal icon in UI Kotlin files (Drawer Header + About Screen)
 drawer_hits = 0
 if UI_DIR.exists():
     for kt in UI_DIR.rglob("*.kt"):
@@ -58,25 +60,28 @@ if UI_DIR.exists():
         except Exception:
             continue
         orig = code
+
+        # Replace R.drawable.* crystal/app icons with reliquary_droid_logo
         code = re.sub(
-            r'R\.drawable\.(?:armsx2_logo|ic_armsx2_logo|app_logo|drawer_logo|ic_launcher_foreground|ic_logo)\b',
+            r'R\.drawable\.(?:armsx2_logo|ic_armsx2_logo|app_logo|drawer_logo|ic_launcher_foreground|ic_launcher|ic_logo|logo)\b',
             'R.drawable.reliquary_droid_logo',
             code,
         )
+        # Also catch any R.mipmap.ic_launcher* used inside UI screens (About / Drawer)
+        code = re.sub(
+            r'R\.mipmap\.ic_launcher(?:_round|_foreground)?\b',
+            'R.drawable.reliquary_droid_logo',
+            code,
+        )
+
         if code != orig:
             kt.write_text(code, encoding="utf-8")
-            print(f"[DroidDrawerIcon] Updated drawer icon in {kt}")
+            print(f"[DroidDrawerIcon] Updated UI crystal icon in {kt}")
             drawer_hits += 1
 
-for pattern in ("*logo*.png", "*logo*.webp"):
-    for img in list(RES.rglob(pattern)):
-        if "notification" not in img.name.lower():
-            xml_alias = img.with_suffix(".xml")
-            xml_alias.write_text(vector_xml, encoding="utf-8")
-            img.unlink()
-            print(f"[DroidDrawerIcon] Replaced {img.name} with {xml_alias.name}")
+print(f"[DroidDrawerIcon] UI Kotlin files updated: {drawer_hits}")
 
-# 3. Generate custom PS1/Droid MP4 intro video if ffmpeg is available
+# 3. Generate custom PS1/Droid MP4 intro video via ffmpeg and replace bundled .mp4 files
 if shutil.which("ffmpeg"):
     out_mp4 = Path("/tmp/reliquary_intro.mp4")
     cmd = [
@@ -97,12 +102,17 @@ if shutil.which("ffmpeg"):
         "-c:a", "aac", "-b:a", "128k",
         str(out_mp4),
     ]
-    res = subprocess.run(cmd, capture_output=True)
+    res = subprocess.run(cmd, capture_output=True, text=True)
     if res.returncode == 0 and out_mp4.exists():
+        replaced_mp4 = 0
         for folder in (RES / "raw", JAVA.parent / "assets"):
             if folder.exists():
                 for mp4 in folder.rglob("*.mp4"):
                     mp4.write_bytes(out_mp4.read_bytes())
                     print(f"[DroidIntro] Replaced intro MP4: {mp4}")
+                    replaced_mp4 += 1
+        print(f"[DroidIntro] Total intro MP4 files replaced: {replaced_mp4}")
+    else:
+        print(f"[DroidIntro] ffmpeg failed: {res.stderr[:300]}")
 else:
     print("[DroidIntro] ffmpeg not found; skipped MP4 regeneration")
