@@ -1,4 +1,4 @@
-name: Fix Theme Colors & TouchControlsOverlay Reference
+name: Fix Theme Colors & TouchControlsOverlay Import
 
 on:
   workflow_dispatch:
@@ -13,22 +13,20 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Deduplicate Color.kt & Restore Colors.kt
+      - name: Remove duplicate Color.kt, update Theme.kt & import Colors
         run: |
           python3 - << 'PY'
           from pathlib import Path
 
-          THEME_DIR = Path("src/platforms/android/app/src/main/java/com/armsx2/ui/theme")
-          # Remove the duplicate Color.kt we added if Colors.kt also exists
-          dup = THEME_DIR / "Color.kt"
-          orig = THEME_DIR / "Colors.kt"
-          if dup.exists() and orig.exists():
+          UI = Path("src/platforms/android/app/src/main/java/com/armsx2/ui")
+          dup = UI / "theme/Color.kt"
+          if dup.exists():
               dup.unlink()
-              print("Removed duplicate ui/theme/Color.kt")
+              print("Deleted duplicate ui/theme/Color.kt")
 
-          # Ensure Colors.kt has the PCSX2 Qt Dark Fusion palette + object Colors
-          if orig.exists():
-              txt = orig.read_text(encoding="utf-8")
+          theme_kt = UI / "theme/Theme.kt"
+          if theme_kt.exists():
+              txt = theme_kt.read_text(encoding="utf-8")
               swaps = {
                   "0xFF0A0F1A": "0xFF14171D",
                   "0xFF111827": "0xFF1C2029",
@@ -38,16 +36,24 @@ jobs:
               }
               for old_hex, new_hex in swaps.items():
                   txt = txt.replace(old_hex, new_hex).replace(old_hex.lower(), new_hex)
-              orig.write_text(txt, encoding="utf-8")
-              print("Updated existing Colors.kt with PCSX2 Qt Dark Fusion hex palette")
+              theme_kt.write_text(txt, encoding="utf-8")
+              print("Updated Theme.kt with PCSX2 Qt Dark Fusion hex palette")
+
+          tco = UI / "touch/TouchControlsOverlay.kt"
+          if tco.exists():
+              t_txt = tco.read_text(encoding="utf-8")
+              if "import com.armsx2.ui.Colors" not in t_txt:
+                  t_txt = t_txt.replace("package com.armsx2.ui.touch\n", "package com.armsx2.ui.touch\n\nimport com.armsx2.ui.Colors\n", 1)
+                  tco.write_text(t_txt, encoding="utf-8")
+                  print("Added import com.armsx2.ui.Colors to TouchControlsOverlay.kt")
           PY
 
       - name: Commit and push
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@https://github.com"
-          git add -A src/platforms/android/app/src/main/java/com/armsx2/ui/theme
+          git add -A src/platforms/android/app/src/main/java/com/armsx2/ui
           if ! git diff --cached --quiet; then
-            git commit -m "Deduplicate Color.kt and restore Colors object in Colors.kt"
+            git commit -m "Remove duplicate Color.kt and restore Colors import in TouchControlsOverlay"
             git push origin HEAD:main
           fi
