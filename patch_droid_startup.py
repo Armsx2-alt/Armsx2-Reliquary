@@ -40,3 +40,44 @@ for folder in (RES_RAW, ASSETS):
             replaced += 1
 
 print(f"[DroidIntro] Total intro MP4 files replaced: {replaced}")
+
+# --- Replace the side-drawer header blue crystal icon with reliquary_droid_logo ---
+UI_DIR = Path("src/platforms/android/app/src/main/java/com/armsx2/ui")
+
+drawer_icon_hits = 0
+for kt in UI_DIR.rglob("*.kt"):
+    try:
+        code = kt.read_text(encoding="utf-8")
+    except Exception:
+        continue
+    orig = code
+
+    # Swap drawer logo drawable references to reliquary_droid_logo
+    code = re.sub(
+        r'R\.drawable\.(?:armsx2_logo|ic_armsx2_logo|app_logo|drawer_logo|ic_launcher_foreground|ic_logo)\b',
+        'R.drawable.reliquary_droid_logo',
+        code,
+    )
+
+    if code != orig:
+        kt.write_text(code, encoding="utf-8")
+        print(f"[DroidDrawerIcon] Replaced drawer header icon in {kt}")
+        drawer_icon_hits += 1
+
+# Also replace any PNG/WebP logo files matching *armsx2_logo* or *app_logo* with a symlink/XML redirect
+for img in RES.rglob("*logo*.png"):
+    if "notification" not in img.name.lower():
+        xml_alias = img.with_suffix(".xml")
+        xml_alias.write_text(vector_xml, encoding="utf-8")
+        img.unlink()
+        print(f"[DroidDrawerIcon] Replaced raster {img.name} with vector {xml_alias.name}")
+
+for img in RES.rglob("*logo*.webp"):
+    if "notification" not in img.name.lower():
+        xml_alias = img.with_suffix(".xml")
+        xml_alias.write_text(vector_xml, encoding="utf-8")
+        img.unlink()
+        print(f"[DroidDrawerIcon] Replaced raster {img.name} with vector {xml_alias.name}")
+
+print(f"[DroidDrawerIcon] Drawer icon replacements complete (Kotlin hits: {drawer_icon_hits})")
+
