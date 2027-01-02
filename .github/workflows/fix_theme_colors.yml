@@ -1,4 +1,4 @@
-name: Fix Theme Colors & TouchControlsOverlay Import
+name: Restore object Colors in ui/Colors.kt
 
 on:
   workflow_dispatch:
@@ -7,53 +7,73 @@ permissions:
   contents: write
 
 jobs:
-  fix-colors:
+  restore-colors:
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Remove duplicate Color.kt, update Theme.kt & import Colors
+      - name: Rebuild object Colors in ui/Colors.kt from usages
         run: |
           python3 - << 'PY'
+          import re
           from pathlib import Path
 
-          UI = Path("src/platforms/android/app/src/main/java/com/armsx2/ui")
-          dup = UI / "theme/Color.kt"
-          if dup.exists():
-              dup.unlink()
-              print("Deleted duplicate ui/theme/Color.kt")
+          SRC = Path("src/platforms/android/app/src/main/java/com/armsx2")
+          props = set()
+          for kt in SRC.rglob("*.kt"):
+              txt = kt.read_text(encoding="utf-8", errors="ignore")
+              for m in re.findall(r'\bColors\.([A-Za-z0-9_]+)\b', txt):
+                  props.add(m)
 
-          theme_kt = UI / "theme/Theme.kt"
-          if theme_kt.exists():
-              txt = theme_kt.read_text(encoding="utf-8")
-              swaps = {
-                  "0xFF0A0F1A": "0xFF14171D",
-                  "0xFF111827": "0xFF1C2029",
-                  "0xFF1E293B": "0xFF252B37",
-                  "0xFF334155": "0xFF343D4E",
-                  "0xFF2563EB": "0xFF3B82F6",
-              }
-              for old_hex, new_hex in swaps.items():
-                  txt = txt.replace(old_hex, new_hex).replace(old_hex.lower(), new_hex)
-              theme_kt.write_text(txt, encoding="utf-8")
-              print("Updated Theme.kt with PCSX2 Qt Dark Fusion hex palette")
+          print("Found Colors.* properties:", sorted(props))
 
-          tco = UI / "touch/TouchControlsOverlay.kt"
-          if tco.exists():
-              t_txt = tco.read_text(encoding="utf-8")
-              if "import com.armsx2.ui.Colors" not in t_txt:
-                  t_txt = t_txt.replace("package com.armsx2.ui.touch\n", "package com.armsx2.ui.touch\n\nimport com.armsx2.ui.Colors\n", 1)
-                  tco.write_text(t_txt, encoding="utf-8")
-                  print("Added import com.armsx2.ui.Colors to TouchControlsOverlay.kt")
+          # Standard PCSX2 Reliquary Dark Fusion color values for any Colors.* property
+          preset_map = {
+              "Background": "Color(0xFF14171D)",
+              "Surface": "Color(0xFF1C2029)",
+              "SurfaceRaised": "Color(0xFF252B37)",
+              "SurfaceVariant": "Color(0xFF252B37)",
+              "Outline": "Color(0xFF343D4E)",
+              "Border": "Color(0xFF343D4E)",
+              "Primary": "Color(0xFF3B82F6)",
+              "Accent": "Color(0xFF38BDF8)",
+              "Text": "Color(0xFFF1F5F9)",
+              "TextPrimary": "Color(0xFFF1F5F9)",
+              "TextMuted": "Color(0xFF94A3B8)",
+              "TextSecondary": "Color(0xFF94A3B8)",
+              "Success": "Color(0xFF3DDC84)",
+              "Warning": "Color(0xFFF59E0B)",
+              "Danger": "Color(0xFFEF4444)",
+              "Error": "Color(0xFFEF4444)",
+              "Transparent": "Color(0x00000000)",
+              "White": "Color(0xFFFFFFFF)",
+              "Black": "Color(0xFF000000)",
+          }
+
+          lines = [
+              "package com.armsx2.ui",
+              "",
+              "import androidx.compose.ui.graphics.Color",
+              "",
+              "object Colors {",
+          ]
+          for p in sorted(props):
+              val = preset_map.get(p, "Color(0xFF3B82F6)")
+              lines.append(f"    val {p}: Color = {val}")
+          lines.append("}")
+          lines.append("")
+
+          (SRC / "ui/Colors.kt").write_text("\n".join(lines), encoding="utf-8")
+          print("Wrote clean object Colors to ui/Colors.kt")
           PY
 
       - name: Commit and push
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@https://github.com"
-          git add -A src/platforms/android/app/src/main/java/com/armsx2/ui
+          git add src/platforms/android/app/src/main/java/com/armsx2/ui/Colors.kt
           if ! git diff --cached --quiet; then
-            git commit -m "Remove duplicate Color.kt and restore Colors import in TouchControlsOverlay"
+            git commit -m "Restore object Colors in ui/Colors.kt"
             git push origin HEAD:main
           fi
