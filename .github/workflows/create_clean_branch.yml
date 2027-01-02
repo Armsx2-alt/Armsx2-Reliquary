@@ -1,0 +1,52 @@
+name: Create Clean (No-Addons) Branch
+
+on:
+  workflow_dispatch:
+    inputs:
+      base_commit:
+        description: "Commit SHA to branch from (Build #137: 54ded9a)"
+        required: true
+        default: "54ded9a"
+
+permissions:
+  contents: write
+
+jobs:
+  split-clean-branch:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout full history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Create clean branch from Build #137 (54ded9a)
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@https://github.com"
+
+          git checkout -B clean "${{ github.event.inputs.base_commit }}"
+
+          # Configure clean branch with its own side-by-side applicationId & release tag
+          python3 - << 'PY'
+          from pathlib import Path
+          yml = Path(".github/workflows/build.yml")
+          txt = yml.read_text(encoding="utf-8")
+          txt = txt.replace(
+              "-Parmsx2.applicationId=com.futuremark.dmandroid.application",
+              "-Parmsx2.applicationId=com.armsx2.reliquary.clean",
+          )
+          txt = txt.replace(
+              "tag_name: v1.1.${{ github.run_number }}",
+              "tag_name: v1.1.${{ github.run_number }}-clean",
+          )
+          txt = txt.replace(
+              "name: ARMSX2 Reliquary 1.1.${{ github.run_number }}",
+              "name: ARMSX2 Reliquary Clean 1.1.${{ github.run_number }}",
+          )
+          yml.write_text(txt, encoding="utf-8")
+          PY
+
+          git add .github/workflows/build.yml
+          git commit -m "Initialize clean branch from Build #137 (${{ github.event.inputs.base_commit }})"
+          git push -f origin clean
