@@ -13,39 +13,51 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Inspect NetApi & Patch SocketAdapter DHCP Responder
+      - name: Inspect DEV9 Files & Patch NetApi::Sockets + EthDevice=Auto
         run: |
           python3 - << 'PY'
           import re
           from pathlib import Path
 
-          dev9_h = list(Path("src").rglob("DEV9.h"))[0]
-          dev9_cpp = list(Path("src").rglob("DEV9.cpp"))[0]
-          sock_cpp = list(Path("src").rglob("SocketAdapter.cpp"))[0]
+          dev9_dir = Path("src/pcsx2/DEV9")
+          if not dev9_dir.exists():
+              dev9_dir = next(p for p in Path("src").rglob("DEV9") if p.is_dir())
 
-          print("=== DEV9.h NetApi enum ===")
-          h_txt = dev9_h.read_text(encoding="utf-8")
-          m = re.search(r'enum\s+(?:class\s+|struct\s+)?NetApi[\s\S]*?\};', h_txt)
-          if m:
-              print(m.group(0))
+          print("=== Files in DEV9 ===")
+          for f in sorted(dev9_dir.rglob("*")):
+              if f.is_file():
+                  print(" ", f)
 
-          print("=== SocketAdapter.cpp DHCP lines ===")
-          s_txt = sock_cpp.read_text(encoding="utf-8")
-          for i, line in enumerate(s_txt.splitlines(), 1):
-              if "dhcp" in line.lower() or "getnetadapter" in line.lower() or "failed to get adapter" in line.lower():
-                  print(f"{i}: {line}")
+          dev9_h = dev9_dir / "DEV9.h"
+          if dev9_h.exists():
+              h_txt = dev9_h.read_text(encoding="utf-8", errors="ignore")
+              m = re.search(r'enum\s+(?:class\s+|struct\s+)?NetApi[\s\S]*?\};', h_txt)
+              if m:
+                  print("=== DEV9.h NetApi enum ===")
+                  print(m.group(0))
 
-          # Fix DEV9.cpp: use NetApi::Sockets (4) with EthDevice = "Auto" so GetNetAdapter() succeeds on Android
-          c_txt = dev9_cpp.read_text(encoding="utf-8")
-          c_txt = c_txt.replace(
-              "EmuConfig.DEV9.EthApi = static_cast<decltype(EmuConfig.DEV9.EthApi)>(5);",
-              'EmuConfig.DEV9.EthApi = static_cast<decltype(EmuConfig.DEV9.EthApi)>(4);\n\tstd::strcpy(EmuConfig.DEV9.EthDevice, "Auto");',
-          )
-          c_txt = c_txt.replace(
-              "if (EmuConfig.DEV9.EthApi == static_cast<decltype(EmuConfig.DEV9.EthApi)>(4) ||\n        EmuConfig.DEV9.EthApi == static_cast<decltype(EmuConfig.DEV9.EthApi)>(0))",
-              "if (true)",
-          )
-          dev9_cpp.write_text(c_txt, encoding="utf-8")
+          print("=== DEV9 DHCP & GetNetAdapter matches ===")
+          for f in sorted(dev9_dir.rglob("*.cpp")):
+              txt = f.read_text(encoding="utf-8", errors="ignore")
+              for i, line in enumerate(txt.splitlines(), 1):
+                  if any(k in line.lower() for k in ("interceptdhcp", "getnetadapter", "failed to get adapter", "dhcp")):
+                      print(f"{f.name}:{i}: {line}")
+
+          dev9_cpp = dev9_dir / "DEV9.cpp"
+          if dev9_cpp.exists():
+              c_txt = dev9_cpp.read_text(encoding="utf-8")
+              if 'std::strcpy(EmuConfig.DEV9.EthDevice, "Auto")' not in c_txt:
+                  c_txt = c_txt.replace(
+                      "EmuConfig.DEV9.EthApi = static_cast<decltype(EmuConfig.DEV9.EthApi)>(5);",
+                      'EmuConfig.DEV9.EthApi = static_cast<decltype(EmuConfig.DEV9.EthApi)>(4);\n\tstd::strcpy(EmuConfig.DEV9.EthDevice, "Auto");',
+                  )
+                  c_txt = re.sub(
+                      r'if\s*\(\s*EmuConfig\.DEV9\.EthApi\s*==\s*static_cast<decltype\(EmuConfig\.DEV9\.EthApi\)>\(4\)\s*\|\|\s*EmuConfig\.DEV9\.EthApi\s*==\s*static_cast<decltype\(EmuConfig\.DEV9\.EthApi\)>\(0\)\s*\)',
+                      'if (true)',
+                      c_txt,
+                  )
+                  dev9_cpp.write_text(c_txt, encoding="utf-8")
+                  print("[DEV9-AutoNet] Updated DEV9.cpp -> NetApi::Sockets (4) + EthDevice=Auto")
           PY
 
       - name: Commit and push
