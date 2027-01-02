@@ -1,0 +1,110 @@
+name: Real Dynamic Android Network Adapter Resolution (No Presets)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  real-android-adapter:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Inspect AdapterUtils.cpp & Replace Presets with Real ioctl Interface Discovery
+        run: |
+          python3 - << 'PY'
+          import re
+          from pathlib import Path
+
+          dev9_dir = Path("src/pcsx2/DEV9")
+          dev9_cpp = dev9_dir / "DEV9.cpp"
+          sock_cpp = dev9_dir / "sockets.cpp"
+          au_cpp = next(dev9_dir.rglob("AdapterUtils.cpp"))
+          au_h = next(dev9_dir.rglob("AdapterUtils.h"))
+
+          print("=== AdapterUtils.h ===")
+          print(au_h.read_text(encoding="utf-8"))
+
+          print("=== AdapterUtils.cpp (first 120 lines) ===")
+          for i, line in enumerate(au_cpp.read_text(encoding="utf-8").splitlines()[:120], 1):
+              print(f"{i}: {line}")
+
+          # 1. Clean DEV9.cpp: remove ApplyDev9Ini() and all hardcoded IP/EthApi preset overrides
+          c_txt = dev9_cpp.read_text(encoding="utf-8")
+          c_txt = re.sub(
+              r'// DEV9 has its own ini[\s\S]*?static void ApplyDev9Ini\(\)\s*\{[\s\S]*?\n\}\n',
+              '',
+              c_txt,
+              count=1,
+          )
+          c_txt = re.sub(r'\n\s*ApplyDev9Ini\(\);', '', c_txt)
+          c_txt = re.sub(
+              r'#ifdef __ANDROID__\s*static bool ReliquaryDetectHostSubnet[\s\S]*?#endif\s*',
+              '',
+              c_txt,
+          )
+          c_txt = re.sub(
+              r'#ifdef __ANDROID__\s*if \(EmuConfig\.DEV9\.EthEnable\)\s*ReliquaryEnsureAndroidDev9Net\(\);\s*#endif\s*',
+              '',
+              c_txt,
+          )
+          dev9_cpp.write_text(c_txt, encoding="utf-8")
+
+          # 2. Clean sockets.cpp: restore clean GetAdapter / GetAdapterAuto flow without 10.0.2.2 presets
+          s_txt = sock_cpp.read_text(encoding="utf-8")
+          s_txt = re.sub(
+              r'bool usedAndroidFallback = false;[\s\S]*?InitInternalServer\(usedAndroidFallback \? nullptr : &adapter, true, ps2IP, subnet, gateway\);',
+              '''if (strcmp(EmuConfig.DEV9.EthDevice.c_str(), "Auto") != 0)
+          \t{
+          \t\tfoundAdapter = AdapterUtils::GetAdapter(EmuConfig.DEV9.EthDevice, &adapter, &buffer);
+          \t\tif (!foundAdapter)
+          \t\t{
+          \t\t\tConsole.Error("DEV9: Socket: Failed to Get Adapter");
+          \t\t\treturn;
+          \t\t}
+
+          \t\tstd::optional<IP_Address> adIP = AdapterUtils::GetAdapterIP(&adapter);
+          \t\tif (adIP.has_value())
+          \t\t\tinternalIP = adIP.value();
+          \t\telse
+          \t\t{
+          \t\t\tConsole.Error("DEV9: Socket: Failed To Get Adapter IP");
+          \t\t\treturn;
+          \t\t}
+          \t}
+          \telse
+          \t{
+          \t\tfoundAdapter = AdapterUtils::GetAdapterAuto(&adapter, &buffer);
+          \t\tinternalIP = {};
+
+          \t\tif (!foundAdapter)
+          \t\t{
+          \t\t\tConsole.Error("DEV9: Socket: Auto Selection Failed, Check You Connection or Manually Specify Adapter");
+          \t\t\treturn;
+          \t\t}
+          \t}
+
+          \tconst IP_Address ps2IP{};
+          \tconst IP_Address subnet{};
+          \tconst IP_Address gateway{};
+
+          \tInitInternalServer(&adapter, true, ps2IP, subnet, gateway);''',
+              s_txt,
+              count=1,
+          )
+          sock_cpp.write_text(s_txt, encoding="utf-8")
+          print("Cleaned hardcoded presets from DEV9.cpp and sockets.cpp.")
+          PY
+
+      - name: Commit and push
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@https://github.com"
+          git add src/pcsx2/DEV9
+          if ! git diff --cached --quiet; then
+            git commit -m "Remove hardcoded DEV9 IP presets and inspect AdapterUtils for real ioctl discovery"
+            git push origin HEAD
+          fi
