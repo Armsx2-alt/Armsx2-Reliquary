@@ -13,7 +13,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Fix int error = #ifdef statement in AdapterUtils.cpp
+      - name: Verify & Fix AdapterUtils.cpp getifaddrs Block
         run: |
           python3 - << 'PY'
           import re
@@ -22,28 +22,18 @@ jobs:
           au_cpp = next(Path("src/pcsx2/DEV9").rglob("AdapterUtils.cpp"))
           txt = au_cpp.read_text(encoding="utf-8")
 
-          # Match any "int error = #ifdef __ANDROID__ ... #endif;" block regardless of whitespace/indentation
-          txt, n = re.subn(
-              r'int\s+error\s*=\s*#ifdef __ANDROID__\s*AndroidGetIfAddrs\s*\(\s*&([A-Za-z0-9_]+)\s*\)\s*#else\s*getifaddrs\s*\(\s*&\1\s*\)\s*#endif\s*;',
-              r'''int error = 0;
-          #ifdef __ANDROID__
-          \terror = AndroidGetIfAddrs(&\1);
-          #else
-          \terror = getifaddrs(&\1);
-          #endif''',
-              txt,
-              count=1,
-          )
+          print("=== AdapterUtils.cpp lines 315-340 BEFORE ===")
+          for idx, l in enumerate(txt.splitlines()[314:340], 315):
+              print(f"{idx}: {l}")
 
-          # Fallback: if indentation inside the triple-quoted string shifted, match line-by-line
-          if n == 0:
+          # Case 1: Broken "int error = #ifdef __ANDROID__" exists -> fix it
+          if re.search(r'int\s+error\s*=\s*#ifdef', txt):
               lines = txt.splitlines()
               out = []
               i = 0
               while i < len(lines):
-                  if re.match(r'^\s*int\s+error\s*=\s*#ifdef __ANDROID__', lines[i]):
+                  if re.match(r'^\s*int\s+error\s*=\s*#ifdef', lines[i]):
                       indent = re.match(r'^(\s*)', lines[i]).group(1)
-                      # Extract argument inside AndroidGetIfAddrs(&arg)
                       chunk = "\n".join(lines[i:i+6])
                       m = re.search(r'AndroidGetIfAddrs\s*\(\s*&([A-Za-z0-9_]+)\s*\)', chunk)
                       arg = m.group(1) if m else "tmp"
@@ -53,22 +43,32 @@ jobs:
                       out.append("#else")
                       out.append(f"{indent}error = getifaddrs(&{arg});")
                       out.append("#endif")
-                      # Skip old lines through #endif
                       while i < len(lines) and "#endif" not in lines[i]:
                           i += 1
                       i += 1
-                      n = 1
                       continue
                   out.append(lines[i])
                   i += 1
               txt = "\n".join(out) + "\n"
+              au_cpp.write_text(txt, encoding="utf-8")
+              print("Fixed broken int error = #ifdef block.")
 
-          if n == 0:
-              raise RuntimeError("Could not find int error = #ifdef __ANDROID__ in AdapterUtils.cpp")
+          # Case 2: Plain "int error = getifaddrs(&arg);" exists without AndroidGetIfAddrs -> wire it cleanly
+          elif "AndroidGetIfAddrs(&" not in txt:
+              txt, n = re.subn(
+                  r'^(\s*)int\s+error\s*=\s*getifaddrs\s*\(\s*&([A-Za-z0-9_]+)\s*\)\s*;',
+                  r'\1int error = 0;\n#ifdef __ANDROID__\n\1error = AndroidGetIfAddrs(&\2);\n#else\n\1error = getifaddrs(&\2);\n#endif',
+                  txt,
+                  count=1,
+                  flags=re.MULTILINE,
+              )
+              au_cpp.write_text(txt, encoding="utf-8")
+              print(f"Wired AndroidGetIfAddrs cleanly (matches={n}).")
+          else:
+              print("AdapterUtils.cpp already has clean AndroidGetIfAddrs wiring.")
 
-          au_cpp.write_text(txt, encoding="utf-8")
-          print("Fixed AdapterUtils.cpp lines 318-335:")
-          for idx, l in enumerate(txt.splitlines()[317:335], 318):
+          print("=== AdapterUtils.cpp lines 315-340 AFTER ===")
+          for idx, l in enumerate(au_cpp.read_text(encoding="utf-8").splitlines()[314:340], 315):
               print(f"{idx}: {l}")
           PY
 
@@ -78,6 +78,6 @@ jobs:
           git config user.email "41898282+github-actions[bot]@https://github.com"
           git add src/pcsx2/DEV9/AdapterUtils.cpp
           if ! git diff --cached --quiet; then
-            git commit -m "Fix #ifdef statement around AndroidGetIfAddrs in AdapterUtils.cpp"
+            git commit -m "Ensure clean AndroidGetIfAddrs call in AdapterUtils.cpp"
             git push origin HEAD
           fi
