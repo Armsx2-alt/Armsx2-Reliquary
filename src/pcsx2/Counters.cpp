@@ -684,6 +684,8 @@ static __fi void VSyncEnd(u64 sCycle)
 	}
 
 	g_FrameCount++;
+	FFXIAddonTap::Instance().UpdateFromEERam();
+
 	if (!GSSMODE1reg.SINT)
 	{
 		hwIntcIrq(INTC_VBLANK_E); // HW Irq
