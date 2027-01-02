@@ -319,11 +319,12 @@ AdapterUtils::Adapter* AdapterUtils::GetAllAdapters(AdapterBuffer* buffer)
 {
 	ifaddrs* ifa;
 
-	int error = #ifdef __ANDROID__
-	AndroidGetIfAddrs(&ifa)
+	int error = 0;
+#ifdef __ANDROID__
+	error = AndroidGetIfAddrs(&ifa);
 #else
-	getifaddrs(&ifa)
-#endif;
+	error = getifaddrs(&ifa);
+#endif
 	if (error)
 		return nullptr;
 
