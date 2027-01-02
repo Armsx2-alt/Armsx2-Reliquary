@@ -1,4 +1,4 @@
-name: Fix DEV9 Built-In DHCP Server Reply on Android
+name: Fix DEV9 Android Socket Adapter & Built-In DHCP
 
 on:
   workflow_dispatch:
@@ -7,57 +7,80 @@ permissions:
   contents: write
 
 jobs:
-  fix-dev9-dhcp:
+  fix-dev9-android:
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Inspect DEV9 Files & Patch NetApi::Sockets + EthDevice=Auto
+      - name: Inspect & Patch sockets.cpp + net.cpp for Android SELinux Bypass
         run: |
           python3 - << 'PY'
           import re
           from pathlib import Path
 
           dev9_dir = Path("src/pcsx2/DEV9")
-          if not dev9_dir.exists():
-              dev9_dir = next(p for p in Path("src").rglob("DEV9") if p.is_dir())
+          sock_cpp = dev9_dir / "sockets.cpp"
+          net_cpp = dev9_dir / "net.cpp"
+          dhcp_cpp = dev9_dir / "InternalServers/DHCP_Server.cpp"
 
-          print("=== Files in DEV9 ===")
-          for f in sorted(dev9_dir.rglob("*")):
-              if f.is_file():
-                  print(" ", f)
+          print("=== sockets.cpp lines 155-215 ===")
+          s_lines = sock_cpp.read_text(encoding="utf-8").splitlines()
+          for i in range(154, min(215, len(s_lines))):
+              print(f"{i+1}: {s_lines[i]}")
 
-          dev9_h = dev9_dir / "DEV9.h"
-          if dev9_h.exists():
-              h_txt = dev9_h.read_text(encoding="utf-8", errors="ignore")
-              m = re.search(r'enum\s+(?:class\s+|struct\s+)?NetApi[\s\S]*?\};', h_txt)
-              if m:
-                  print("=== DEV9.h NetApi enum ===")
-                  print(m.group(0))
+          print("=== net.cpp lines 330-375 ===")
+          n_lines = net_cpp.read_text(encoding="utf-8").splitlines()
+          for i in range(329, min(375, len(n_lines))):
+              print(f"{i+1}: {n_lines[i]}")
 
-          print("=== DEV9 DHCP & GetNetAdapter matches ===")
-          for f in sorted(dev9_dir.rglob("*.cpp")):
-              txt = f.read_text(encoding="utf-8", errors="ignore")
-              for i, line in enumerate(txt.splitlines(), 1):
-                  if any(k in line.lower() for k in ("interceptdhcp", "getnetadapter", "failed to get adapter", "dhcp")):
-                      print(f"{f.name}:{i}: {line}")
+          # 1. In DHCP_Server.cpp: allow Init(ifaddrs* adapter, ...) to proceed on __ANDROID__ when adapter == nullptr
+          d_txt = dhcp_cpp.read_text(encoding="utf-8")
+          if "ReliquaryAndroidNullAdapter" not in d_txt:
+              d_txt = d_txt.replace(
+                  "void DHCP_Server::Init(ifaddrs* adapter,",
+                  "// ReliquaryAndroidNullAdapter\nvoid DHCP_Server::Init(ifaddrs* adapter,",
+                  1,
+              )
+              # Guard any null dereference of adapter in AutoNetmask / AutoGateway / AutoDNS when adapter == nullptr
+              d_txt = re.sub(
+                  r'(void DHCP_Server::AutoNetmask\(ifaddrs\* adapter\)\s*\{)',
+                  r'\1\n\tif (!adapter) { netmask = {255, 255, 255, 0}; return; }',
+                  d_txt,
+                  count=1,
+              )
+              d_txt = re.sub(
+                  r'(void DHCP_Server::AutoGateway\(ifaddrs\* adapter\)\s*\{)',
+                  r'\1\n\tif (!adapter) { gateway = {10, 0, 2, 2}; return; }',
+                  d_txt,
+                  count=1,
+              )
+              d_txt = re.sub(
+                  r'(void DHCP_Server::AutoDNS\(ifaddrs\* adapter,\s*bool autoDNS1,\s*bool autoDNS2\)\s*\{)',
+                  r'\1\n\tif (!adapter) { if (autoDNS1) dns1 = {1, 1, 1, 1}; if (autoDNS2) dns2 = {8, 8, 8, 8}; return; }',
+                  d_txt,
+                  count=1,
+              )
+              dhcp_cpp.write_text(d_txt, encoding="utf-8")
+              print("Patched DHCP_Server.cpp to support nullptr adapter on Android.")
 
-          dev9_cpp = dev9_dir / "DEV9.cpp"
-          if dev9_cpp.exists():
-              c_txt = dev9_cpp.read_text(encoding="utf-8")
-              if 'std::strcpy(EmuConfig.DEV9.EthDevice, "Auto")' not in c_txt:
-                  c_txt = c_txt.replace(
-                      "EmuConfig.DEV9.EthApi = static_cast<decltype(EmuConfig.DEV9.EthApi)>(5);",
-                      'EmuConfig.DEV9.EthApi = static_cast<decltype(EmuConfig.DEV9.EthApi)>(4);\n\tstd::strcpy(EmuConfig.DEV9.EthDevice, "Auto");',
-                  )
-                  c_txt = re.sub(
-                      r'if\s*\(\s*EmuConfig\.DEV9\.EthApi\s*==\s*static_cast<decltype\(EmuConfig\.DEV9\.EthApi\)>\(4\)\s*\|\|\s*EmuConfig\.DEV9\.EthApi\s*==\s*static_cast<decltype\(EmuConfig\.DEV9\.EthApi\)>\(0\)\s*\)',
-                      'if (true)',
-                      c_txt,
-                  )
-                  dev9_cpp.write_text(c_txt, encoding="utf-8")
-                  print("[DEV9-AutoNet] Updated DEV9.cpp -> NetApi::Sockets (4) + EthDevice=Auto")
+          # 2. In sockets.cpp: on __ANDROID__, synthesize adapter IP (10.0.2.2) if GetAdapter() fails due to SELinux
+          s_txt = sock_cpp.read_text(encoding="utf-8")
+          if "ReliquaryAndroidSocketBypass" not in s_txt:
+              s_txt = s_txt.replace(
+                  'Console.Error("DEV9: Socket: Failed to Get Adapter");',
+                  'Console.Warning("DEV9: Socket: GetAdapter blocked by Android SELinux; using virtual NAT 10.0.2.2"); // ReliquaryAndroidSocketBypass',
+                  1,
+              )
+              # Replace early return after Failed to Get Adapter on __ANDROID__ with fallback adapterIP = {10, 0, 2, 2}
+              s_txt = re.sub(
+                  r'(Console\.Warning\("DEV9: Socket: GetAdapter blocked by Android SELinux; using virtual NAT 10\.0\.2\.2"\); // ReliquaryAndroidSocketBypass\s*)return;',
+                  r'\1adapterIP = {10, 0, 2, 2};',
+                  s_txt,
+                  count=1,
+              )
+              sock_cpp.write_text(s_txt, encoding="utf-8")
+              print("Patched sockets.cpp to bypass GetAdapter failure on Android.")
           PY
 
       - name: Commit and push
@@ -66,6 +89,6 @@ jobs:
           git config user.email "41898282+github-actions[bot]@https://github.com"
           git add src/pcsx2/DEV9
           if ! git diff --cached --quiet; then
-            git commit -m "Set DEV9 EthDevice=Auto with NetApi::Sockets for built-in DHCP reply"
-            git push origin HEAD:main
+            git commit -m "Bypass Android SELinux GetAdapter failure and enable built-in DHCP server"
+            git push origin HEAD
           fi
