@@ -13,160 +13,39 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Wire Real ioctl(SIOCGIFCONF) ifaddrs Enumerator into AdapterUtils
+      - name: Fix int error = #ifdef statement in AdapterUtils.cpp
         run: |
           python3 - << 'PY'
           import re
           from pathlib import Path
 
-          dev9_dir = Path("src/pcsx2/DEV9")
-          au_h = next(dev9_dir.rglob("AdapterUtils.h"))
-          au_cpp = next(dev9_dir.rglob("AdapterUtils.cpp"))
+          au_cpp = next(Path("src/pcsx2/DEV9").rglob("AdapterUtils.cpp"))
+          txt = au_cpp.read_text(encoding="utf-8")
 
-          # 1. Update AdapterUtils.h so IfAdaptersDeleter frees our ioctl-built ifaddrs chain on __ANDROID__
-          h_txt = au_h.read_text(encoding="utf-8")
-          if "AndroidFreeIfAddrs" not in h_txt:
-              h_txt = h_txt.replace(
-                  "struct IfAdaptersDeleter\n\t{\n\t\tvoid operator()(ifaddrs* buffer) const { freeifaddrs(buffer); }\n\t};",
-                  """#ifdef __ANDROID__
-          \tvoid AndroidFreeIfAddrs(ifaddrs* buffer);
-          \tstruct IfAdaptersDeleter
-          \t{
-          \t\tvoid operator()(ifaddrs* buffer) const { AndroidFreeIfAddrs(buffer); }
-          \t};
-          #else
-          \tstruct IfAdaptersDeleter
-          \t{
-          \t\tvoid operator()(ifaddrs* buffer) const { freeifaddrs(buffer); }
-          \t};
-          #endif""",
-                  1,
-              )
-              au_h.write_text(h_txt, encoding="utf-8")
-              print("Updated AdapterUtils.h IfAdaptersDeleter for __ANDROID__.")
-
-          # 2. Add real ioctl(SIOCGIFCONF) getifaddrs replacement inside AdapterUtils.cpp
-          c_txt = au_cpp.read_text(encoding="utf-8")
-          if "AndroidGetIfAddrs" not in c_txt:
-              ANDROID_IFADDRS = """
+          txt, n = re.subn(
+              r'int\s+error\s*=\s*#ifdef __ANDROID__\s*AndroidGetIfAddrs\(&([A-Za-z0-9_]+)\)\s*#else\s*getifaddrs\(&\1\)\s*#endif\s*;',
+              r'''int error = 0;
           #ifdef __ANDROID__
-          void AdapterUtils::AndroidFreeIfAddrs(ifaddrs* buffer)
-          {
-          \twhile (buffer)
-          \t{
-          \t\tifaddrs* next = buffer->ifa_next;
-          \t\tdelete[] buffer->ifa_name;
-          \t\tdelete buffer->ifa_addr;
-          \t\tdelete buffer->ifa_netmask;
-          \t\tdelete buffer;
-          \t\tbuffer = next;
-          \t}
-          }
+          \terror = AndroidGetIfAddrs(&\1);
+          #else
+          \terror = getifaddrs(&\1);
+          #endif''',
+              txt,
+              count=1,
+          )
+          if n == 0:
+              raise RuntimeError("Could not match broken int error = #ifdef block in AdapterUtils.cpp")
 
-          static int AndroidGetIfAddrs(struct ifaddrs** ifap)
-          {
-          \tif (!ifap)
-          \t\treturn -1;
-          \t*ifap = nullptr;
-
-          \tconst int fd = socket(AF_INET, SOCK_DGRAM, 0);
-          \tif (fd < 0)
-          \t\treturn -1;
-
-          \tchar buf[8192] = {};
-          \tstruct ifconf ifc = {};
-          \tifc.ifc_len = sizeof(buf);
-          \tifc.ifc_buf = buf;
-
-          \tif (ioctl(fd, SIOCGIFCONF, &ifc) < 0)
-          \t{
-          \t\tclose(fd);
-          \t\treturn -1;
-          \t}
-
-          \tstruct ifaddrs* head = nullptr;
-          \tstruct ifaddrs* tail = nullptr;
-
-          \tchar* ptr = buf;
-          \tchar* end = buf + ifc.ifc_len;
-          \twhile (ptr + sizeof(struct ifreq) <= end)
-          \t{
-          \t\tauto* ifr = reinterpret_cast<struct ifreq*>(ptr);
-          \t\tsize_t step = sizeof(struct ifreq);
-          #ifdef _SIZEOF_ADDR_IFREQ
-          \t\tstep = _SIZEOF_ADDR_IFREQ(*ifr);
-          #endif
-          \t\tptr += step;
-
-          \t\tif (ifr->ifr_addr.sa_family != AF_INET)
-          \t\t\tcontinue;
-
-          \t\tstruct ifreq flagReq = {};
-          \t\tstd::strncpy(flagReq.ifr_name, ifr->ifr_name, IFNAMSIZ - 1);
-          \t\tunsigned int flags = 0;
-          \t\tif (ioctl(fd, SIOCGIFFLAGS, &flagReq) == 0)
-          \t\t\tflags = static_cast<unsigned int>(flagReq.ifr_flags);
-
-          \t\tauto* node = new struct ifaddrs();
-          \t\tconst size_t nameLen = std::strlen(ifr->ifr_name);
-          \t\tnode->ifa_name = new char[nameLen + 1];
-          \t\tstd::memcpy(node->ifa_name, ifr->ifr_name, nameLen + 1);
-          \t\tnode->ifa_flags = flags;
-
-          \t\tauto* addrCopy = new struct sockaddr_in();
-          \t\tstd::memcpy(addrCopy, &ifr->ifr_addr, sizeof(struct sockaddr_in));
-          \t\tnode->ifa_addr = reinterpret_cast<struct sockaddr*>(addrCopy);
-
-          \t\tstruct ifreq maskReq = {};
-          \t\tstd::strncpy(maskReq.ifr_name, ifr->ifr_name, IFNAMSIZ - 1);
-          \t\tif (ioctl(fd, SIOCGIFNETMASK, &maskReq) == 0)
-          \t\t{
-          \t\t\tauto* maskCopy = new struct sockaddr_in();
-          \t\t\tstd::memcpy(maskCopy, &maskReq.ifr_netmask, sizeof(struct sockaddr_in));
-          \t\t\tnode->ifa_netmask = reinterpret_cast<struct sockaddr*>(maskCopy);
-          \t\t}
-
-          \t\tif (!head)
-          \t\t\thead = tail = node;
-          \t\telse
-          \t\t{
-          \t\t\ttail->ifa_next = node;
-          \t\t\ttail = node;
-          \t\t}
-          \t}
-
-          \tclose(fd);
-          \t*ifap = head;
-          \treturn head ? 0 : -1;
-          }
-          #endif
-          """.replace("\n          ", "\n")
-
-              # Insert AndroidGetIfAddrs right before AdapterUtils::GetAllAdapters
-              c_txt = c_txt.replace(
-                  "AdapterUtils::Adapter* AdapterUtils::GetAllAdapters(",
-                  ANDROID_IFADDRS + "\nAdapterUtils::Adapter* AdapterUtils::GetAllAdapters(",
-                  1,
-              )
-
-              # Inside GetAllAdapters, call AndroidGetIfAddrs(&tmp) instead of getifaddrs(&tmp) on __ANDROID__
-              c_txt = re.sub(
-                  r'\bgetifaddrs\s*\(\s*&([A-Za-z0-9_]+)\s*\)',
-                  r'#ifdef __ANDROID__\n\tAndroidGetIfAddrs(&\1)\n#else\n\tgetifaddrs(&\1)\n#endif',
-                  c_txt,
-                  count=1,
-              )
-
-              au_cpp.write_text(c_txt, encoding="utf-8")
-              print("Wired real ioctl(SIOCGIFCONF) AndroidGetIfAddrs into AdapterUtils.cpp.")
+          au_cpp.write_text(txt, encoding="utf-8")
+          print("Fixed AdapterUtils.cpp getifaddrs statement cleanly.")
           PY
 
       - name: Commit and push
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@https://github.com"
-          git add src/pcsx2/DEV9
+          git add src/pcsx2/DEV9/AdapterUtils.cpp
           if ! git diff --cached --quiet; then
-            git commit -m "Resolve real Android network adapters dynamically via ioctl(SIOCGIFCONF)"
+            git commit -m "Fix #ifdef statement around AndroidGetIfAddrs in AdapterUtils.cpp"
             git push origin HEAD
           fi
