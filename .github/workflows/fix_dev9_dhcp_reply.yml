@@ -13,24 +13,75 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Fix std::string EthDevice & Verify sockets.cpp
+      - name: Patch sockets.cpp & DHCP_Server.cpp cleanly for Android
         run: |
           python3 - << 'PY'
+          import re
           from pathlib import Path
 
           dev9_dir = Path("src/pcsx2/DEV9")
-          dev9_cpp = dev9_dir / "DEV9.cpp"
           sock_cpp = dev9_dir / "sockets.cpp"
+          s_txt = sock_cpp.read_text(encoding="utf-8")
 
-          # Fix std::strcpy on std::string EthDevice -> direct string assignment
-          c_txt = dev9_cpp.read_text(encoding="utf-8")
-          c_txt = c_txt.replace('std::strcpy(EmuConfig.DEV9.EthDevice, "Auto");', 'EmuConfig.DEV9.EthDevice = "Auto";')
-          dev9_cpp.write_text(c_txt, encoding="utf-8")
+          # 1. Clean up any previous partial edit in sockets.cpp
+          s_txt = s_txt.replace(
+              'Console.Warning("DEV9: Socket: GetAdapter blocked by Android SELinux; using virtual NAT 10.0.2.2"); // ReliquaryAndroidSocketBypass\n\t\t\tadapterIP = {10, 0, 2, 2};',
+              'Console.Error("DEV9: Socket: Failed to Get Adapter");\n\t\t\treturn;',
+          )
 
-          print("=== sockets.cpp lines 166-215 ===")
-          s_lines = sock_cpp.read_text(encoding="utf-8").splitlines()
-          for i in range(165, min(215, len(s_lines))):
-              print(f"{i+1}: {s_lines[i]}")
+          # 2. Replace the adapter lookup block (lines 173-216) with Android-safe fallback
+          old_block = """\tif (strcmp(EmuConfig.DEV9.EthDevice.c_str(), "Auto") != 0)
+          \t{
+          \t\tfoundAdapter = AdapterUtils::GetAdapter(EmuConfig.DEV9.EthDevice, &adapter, &buffer);
+          \t\tif (!foundAdapter)
+          \t\t{
+          \t\t\tConsole.Error("DEV9: Socket: Failed to Get Adapter");
+          \t\t\treturn;
+          \t\t}
+
+          \t\tstd::optional<IP_Address> adIP = AdapterUtils::GetAdapterIP(&adapter);
+          \t\tif (adIP.has_value())
+          \t\t\tadapterIP = adIP.value();
+          \t\telse
+          \t\t{
+          \t\t\tConsole.Error("DEV9: Socket: Failed To Get Adapter IP");
+          \t\t\treturn;
+          \t\t}
+          \t}
+          \telse
+          \t{
+          \t\tfoundAdapter = AdapterUtils::GetAdapterAuto(&adapter, &buffer);
+          \t\tadapterIP = {};
+
+          \t\tif (!foundAdapter)
+          \t\t{
+          \t\t\tConsole.Error("DEV9: Socket: Auto Selection Failed, Check You Connection or Manually Specify Adapter");
+          \t\t\treturn;
+          \t\t}
+          \t}"""
+
+          new_block = old_block.replace(
+              '\t\t\tConsole.Error("DEV9: Socket: Failed to Get Adapter");\n\t\t\treturn;',
+              '\t\t\tConsole.Warning("DEV9: Socket: Android SELinux fallback -> virtual NAT 10.0.2.2");\n\t\t\tinternalIP = {{{10, 0, 2, 2}}};',
+          ).replace(
+              '\t\t\tConsole.Error("DEV9: Socket: Auto Selection Failed, Check You Connection or Manually Specify Adapter");\n\t\t\treturn;',
+              '\t\t\tConsole.Warning("DEV9: Socket: Android Auto fallback -> virtual NAT 10.0.2.2");\n\t\t\tinternalIP = {{{10, 0, 2, 2}}};',
+          )
+
+          if old_block in s_txt:
+              s_txt = s_txt.replace(old_block, new_block, 1)
+              print("Patched SocketAdapter::SocketAdapter() Android fallback cleanly.")
+          else:
+              print("Warning: exact old_block not matched; checking fallback.")
+
+          # 3. Ensure GetAdapterMAC(&adapter) has a fallback MAC when adapter is uninitialized on Android
+          s_txt = s_txt.replace(
+              "std::optional<MAC_Address> adMAC = AdapterUtils::GetAdapterMAC(&adapter);",
+              "std::optional<MAC_Address> adMAC = AdapterUtils::GetAdapterMAC(&adapter);\n\tif (!adMAC.has_value())\n\t\tadMAC = MAC_Address{{{0x02, 0x00, 0x00, 0x12, 0x34, 0x56}}};",
+              1,
+          )
+
+          sock_cpp.write_text(s_txt, encoding="utf-8")
           PY
 
       - name: Commit and push
@@ -39,6 +90,6 @@ jobs:
           git config user.email "41898282+github-actions[bot]@https://github.com"
           git add src/pcsx2/DEV9
           if ! git diff --cached --quiet; then
-            git commit -m "Assign std::string EmuConfig.DEV9.EthDevice = Auto in DEV9.cpp"
+            git commit -m "Fix SocketAdapter Android fallback IP and virtual MAC for built-in DHCP"
             git push origin HEAD
           fi
