@@ -396,7 +396,7 @@ static void ApplyDev9Ini()
 
 
 #ifdef __ANDROID__
-static bool ReliquaryDetectHostSubnet(std::array<u8, 4>& outPs2Ip, std::array<u8, 4>& outMask, std::array<u8, 4>& outGw)
+static bool ReliquaryDetectHostSubnet(u8 outPs2Ip[4], u8 outMask[4], u8 outGw[4])
 {
     struct ifaddrs* ifaddr = nullptr;
     if (getifaddrs(&ifaddr) != 0 || !ifaddr)
@@ -409,7 +409,6 @@ static bool ReliquaryDetectHostSubnet(std::array<u8, 4>& outPs2Ip, std::array<u8
   continue;
         if ((ifa->ifa_flags & IFF_UP) == 0 || (ifa->ifa_flags & IFF_LOOPBACK) != 0)
   continue;
-        // Skip cellular CGNAT rmnet interfaces so Wi-Fi/LAN subnet takes priority
         if (ifa->ifa_name && std::strncmp(ifa->ifa_name, "rmnet", 5) == 0)
   continue;
 
@@ -418,13 +417,11 @@ static bool ReliquaryDetectHostSubnet(std::array<u8, 4>& outPs2Ip, std::array<u8
         const u32 ipHost = ntohl(sin->sin_addr.s_addr);
         const u32 maskHost = netmask ? ntohl(netmask->sin_addr.s_addr) : 0xFFFFFF00u;
 
-        // Require at least a /24 or larger LAN subnet (mask <= 255.255.255.0)
         if (maskHost == 0 || maskHost > 0xFFFFFF00u)
   continue;
 
         const u32 netBase = ipHost & maskHost;
         const u8 hostByte = static_cast<u8>(ipHost & 0xFFu);
-        // Pick a high conflict-free host octet in [150..249] distinct from phone IP & .1 gateway
         u8 ps2Last = static_cast<u8>(150u + ((hostByte ^ 0x5Au) % 99u));
         if (ps2Last == hostByte || ps2Last <= 1 || ps2Last >= 254)
   ps2Last = (hostByte == 212) ? 213 : 212;
@@ -432,25 +429,22 @@ static bool ReliquaryDetectHostSubnet(std::array<u8, 4>& outPs2Ip, std::array<u8
         const u32 ps2Addr = netBase | static_cast<u32>(ps2Last);
         const u32 gwAddr = netBase | 1u;
 
-        outPs2Ip = {
-  static_cast<u8>((ps2Addr >> 24) & 0xFFu),
-  static_cast<u8>((ps2Addr >> 16) & 0xFFu),
-  static_cast<u8>((ps2Addr >> 8) & 0xFFu),
-  static_cast<u8>(ps2Addr & 0xFFu),
-        };
-        outMask = {
-  static_cast<u8>((maskHost >> 24) & 0xFFu),
-  static_cast<u8>((maskHost >> 16) & 0xFFu),
-  static_cast<u8>((maskHost >> 8) & 0xFFu),
-  static_cast<u8>(maskHost & 0xFFu),
-        };
-        outGw = {
-  static_cast<u8>((gwAddr >> 24) & 0xFFu),
-  static_cast<u8>((gwAddr >> 16) & 0xFFu),
-  static_cast<u8>((gwAddr >> 8) & 0xFFu),
-  static_cast<u8>(gwAddr & 0xFFu),
-        };
-        Console.WriteLn("[DEV9-AutoNet] Matched host interface '%s' -> assigned conflict-free PS2IP=%u.%u.%u.%u",
+        outPs2Ip[0] = static_cast<u8>((ps2Addr >> 24) & 0xFFu);
+        outPs2Ip[1] = static_cast<u8>((ps2Addr >> 16) & 0xFFu);
+        outPs2Ip[2] = static_cast<u8>((ps2Addr >> 8) & 0xFFu);
+        outPs2Ip[3] = static_cast<u8>(ps2Addr & 0xFFu);
+
+        outMask[0] = static_cast<u8>((maskHost >> 24) & 0xFFu);
+        outMask[1] = static_cast<u8>((maskHost >> 16) & 0xFFu);
+        outMask[2] = static_cast<u8>((maskHost >> 8) & 0xFFu);
+        outMask[3] = static_cast<u8>(maskHost & 0xFFu);
+
+        outGw[0] = static_cast<u8>((gwAddr >> 24) & 0xFFu);
+        outGw[1] = static_cast<u8>((gwAddr >> 16) & 0xFFu);
+        outGw[2] = static_cast<u8>((gwAddr >> 8) & 0xFFu);
+        outGw[3] = static_cast<u8>(gwAddr & 0xFFu);
+
+        Console.WriteLn("[DEV9-AutoNet] Matched interface '%s' -> conflict-free PS2IP=%u.%u.%u.%u",
   ifa->ifa_name ? ifa->ifa_name : "unknown",
   outPs2Ip[0], outPs2Ip[1], outPs2Ip[2], outPs2Ip[3]);
         found = true;
@@ -471,34 +465,38 @@ static void ReliquaryEnsureAndroidDev9Net()
 
     EmuConfig.DEV9.InterceptDHCP = true;
 
-    auto isZeroIp = [](const std::array<u8, 4>& ip) {
+    auto isZeroIp = [](const u8 ip[4]) {
         return ip[0] == 0 && ip[1] == 0 && ip[2] == 0 && ip[3] == 0;
     };
+    auto setIp4 = [](u8 dst[4], u8 a, u8 b, u8 c, u8 d) {
+        dst[0] = a; dst[1] = b; dst[2] = c; dst[3] = d;
+    };
 
-    std::array<u8, 4> detIp{}, detMask{}, detGw{};
+    u8 detIp[4] = {}, detMask[4] = {}, detGw[4] = {};
     if (ReliquaryDetectHostSubnet(detIp, detMask, detGw))
     {
-        if (isZeroIp(EmuConfig.DEV9.PS2IP) || (EmuConfig.DEV9.PS2IP[0] == 192 && EmuConfig.DEV9.PS2IP[1] == 168 && EmuConfig.DEV9.PS2IP[2] == 1 && EmuConfig.DEV9.PS2IP[3] == 10))
+        if (isZeroIp(EmuConfig.DEV9.PS2IP) ||
+  (EmuConfig.DEV9.PS2IP[0] == 192 && EmuConfig.DEV9.PS2IP[1] == 168 && EmuConfig.DEV9.PS2IP[2] == 1 && EmuConfig.DEV9.PS2IP[3] == 10))
         {
-  EmuConfig.DEV9.PS2IP = detIp;
-  EmuConfig.DEV9.Mask = detMask;
-  EmuConfig.DEV9.Gateway = detGw;
+  setIp4(EmuConfig.DEV9.PS2IP, detIp[0], detIp[1], detIp[2], detIp[3]);
+  setIp4(EmuConfig.DEV9.Mask, detMask[0], detMask[1], detMask[2], detMask[3]);
+  setIp4(EmuConfig.DEV9.Gateway, detGw[0], detGw[1], detGw[2], detGw[3]);
         }
     }
     else
     {
         if (isZeroIp(EmuConfig.DEV9.PS2IP))
-  EmuConfig.DEV9.PS2IP = {10, 0, 2, 15};
+  setIp4(EmuConfig.DEV9.PS2IP, 10, 0, 2, 15);
         if (isZeroIp(EmuConfig.DEV9.Mask))
-  EmuConfig.DEV9.Mask = {255, 255, 255, 0};
+  setIp4(EmuConfig.DEV9.Mask, 255, 255, 255, 0);
         if (isZeroIp(EmuConfig.DEV9.Gateway))
-  EmuConfig.DEV9.Gateway = {10, 0, 2, 2};
+  setIp4(EmuConfig.DEV9.Gateway, 10, 0, 2, 2);
     }
 
     if (isZeroIp(EmuConfig.DEV9.DNS1))
-        EmuConfig.DEV9.DNS1 = {1, 1, 1, 1};
+        setIp4(EmuConfig.DEV9.DNS1, 1, 1, 1, 1);
     if (isZeroIp(EmuConfig.DEV9.DNS2))
-        EmuConfig.DEV9.DNS2 = {8, 8, 8, 8};
+        setIp4(EmuConfig.DEV9.DNS2, 8, 8, 8, 8);
 
     Console.WriteLn("[DEV9-AutoNet] DHCP Active: PS2IP=%u.%u.%u.%u Mask=%u.%u.%u.%u GW=%u.%u.%u.%u DNS1=%u.%u.%u.%u",
         EmuConfig.DEV9.PS2IP[0], EmuConfig.DEV9.PS2IP[1], EmuConfig.DEV9.PS2IP[2], EmuConfig.DEV9.PS2IP[3],
