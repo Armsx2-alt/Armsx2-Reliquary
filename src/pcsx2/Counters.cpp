@@ -4,6 +4,7 @@
 #include <time.h>
 #include <algorithm>
 #include <cmath>
+#include "DEV9/FFXIAddonTap.h"
 
 #include "Common.h"
 #include "GSPace.h"
