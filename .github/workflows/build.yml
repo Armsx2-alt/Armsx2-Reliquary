@@ -83,25 +83,6 @@ jobs:
           done
           rm -f reliquary.jks
 
-      - name: Publish Official Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: v1.1.${{ github.run_number }}
-          name: ARMSX2 Reliquary 1.1.${{ github.run_number }}
-          body: |
-            Official standalone release build #${{ github.run_number }} of Armsx2-Reliquary.
-            - Self-contained source tree decoupled from upstream ARMSX2
-            - Persistent signing key for seamless in-place updates
-            - Dynamic DEV9 host-subnet DHCP auto-resolver
-            - Discord Social SDK & Friends integration
-            - PCSX2 Qt Dark Fusion UI & Harddrive Disk Wizard panel
-          files: |
-            src/platforms/android/app/build/outputs/apk/**/*.apk
-          draft: false
-          prerelease: false
-          done
-          rm -f reliquary.jks
-
       - name: Upload Full/Addons APK Artifact
         uses: actions/upload-artifact@v4
         with:
