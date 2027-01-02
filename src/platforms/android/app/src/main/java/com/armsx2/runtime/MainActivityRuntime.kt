@@ -1,5 +1,6 @@
 package com.armsx2.runtime
 
+import com.armsx2.addon.FFXIAddonOverlay
 import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
