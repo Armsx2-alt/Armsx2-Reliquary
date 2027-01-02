@@ -28,3 +28,21 @@ Java_com_armsx2_addon_FFXIAddonBridge_nativeGetPointers(JNIEnv* env, jobject /* 
 	}
 	return result;
 }
+extern "C" JNIEXPORT jobjectArray JNICALL
+Java_com_armsx2_addon_FFXIAddonBridge_nativePollPartyNames(JNIEnv* env, jobject /* this */) {
+	const FFXIAddonState snap = FFXIAddonTap::Instance().GetStateSnapshot();
+	jclass strCls = env->FindClass("java/lang/String");
+	jobjectArray result = env->NewObjectArray(6, strCls, env->NewStringUTF(""));
+	if (result != nullptr) {
+		for (int i = 0; i < 6; ++i) {
+			if (snap.party[i].active && !snap.party[i].name.empty()) {
+				jstring jname = env->NewStringUTF(snap.party[i].name.c_str());
+				if (jname != nullptr) {
+					env->SetObjectArrayElement(result, i, jname);
+					env->DeleteLocalRef(jname);
+				}
+			}
+		}
+	}
+	return result;
+}
