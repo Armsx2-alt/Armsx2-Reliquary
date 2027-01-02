@@ -13,74 +13,24 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Inspect & Patch sockets.cpp + net.cpp for Android SELinux Bypass
+      - name: Fix std::string EthDevice & Verify sockets.cpp
         run: |
           python3 - << 'PY'
-          import re
           from pathlib import Path
 
           dev9_dir = Path("src/pcsx2/DEV9")
+          dev9_cpp = dev9_dir / "DEV9.cpp"
           sock_cpp = dev9_dir / "sockets.cpp"
-          net_cpp = dev9_dir / "net.cpp"
-          dhcp_cpp = dev9_dir / "InternalServers/DHCP_Server.cpp"
 
-          print("=== sockets.cpp lines 155-215 ===")
+          # Fix std::strcpy on std::string EthDevice -> direct string assignment
+          c_txt = dev9_cpp.read_text(encoding="utf-8")
+          c_txt = c_txt.replace('std::strcpy(EmuConfig.DEV9.EthDevice, "Auto");', 'EmuConfig.DEV9.EthDevice = "Auto";')
+          dev9_cpp.write_text(c_txt, encoding="utf-8")
+
+          print("=== sockets.cpp lines 166-215 ===")
           s_lines = sock_cpp.read_text(encoding="utf-8").splitlines()
-          for i in range(154, min(215, len(s_lines))):
+          for i in range(165, min(215, len(s_lines))):
               print(f"{i+1}: {s_lines[i]}")
-
-          print("=== net.cpp lines 330-375 ===")
-          n_lines = net_cpp.read_text(encoding="utf-8").splitlines()
-          for i in range(329, min(375, len(n_lines))):
-              print(f"{i+1}: {n_lines[i]}")
-
-          # 1. In DHCP_Server.cpp: allow Init(ifaddrs* adapter, ...) to proceed on __ANDROID__ when adapter == nullptr
-          d_txt = dhcp_cpp.read_text(encoding="utf-8")
-          if "ReliquaryAndroidNullAdapter" not in d_txt:
-              d_txt = d_txt.replace(
-                  "void DHCP_Server::Init(ifaddrs* adapter,",
-                  "// ReliquaryAndroidNullAdapter\nvoid DHCP_Server::Init(ifaddrs* adapter,",
-                  1,
-              )
-              # Guard any null dereference of adapter in AutoNetmask / AutoGateway / AutoDNS when adapter == nullptr
-              d_txt = re.sub(
-                  r'(void DHCP_Server::AutoNetmask\(ifaddrs\* adapter\)\s*\{)',
-                  r'\1\n\tif (!adapter) { netmask = {255, 255, 255, 0}; return; }',
-                  d_txt,
-                  count=1,
-              )
-              d_txt = re.sub(
-                  r'(void DHCP_Server::AutoGateway\(ifaddrs\* adapter\)\s*\{)',
-                  r'\1\n\tif (!adapter) { gateway = {10, 0, 2, 2}; return; }',
-                  d_txt,
-                  count=1,
-              )
-              d_txt = re.sub(
-                  r'(void DHCP_Server::AutoDNS\(ifaddrs\* adapter,\s*bool autoDNS1,\s*bool autoDNS2\)\s*\{)',
-                  r'\1\n\tif (!adapter) { if (autoDNS1) dns1 = {1, 1, 1, 1}; if (autoDNS2) dns2 = {8, 8, 8, 8}; return; }',
-                  d_txt,
-                  count=1,
-              )
-              dhcp_cpp.write_text(d_txt, encoding="utf-8")
-              print("Patched DHCP_Server.cpp to support nullptr adapter on Android.")
-
-          # 2. In sockets.cpp: on __ANDROID__, synthesize adapter IP (10.0.2.2) if GetAdapter() fails due to SELinux
-          s_txt = sock_cpp.read_text(encoding="utf-8")
-          if "ReliquaryAndroidSocketBypass" not in s_txt:
-              s_txt = s_txt.replace(
-                  'Console.Error("DEV9: Socket: Failed to Get Adapter");',
-                  'Console.Warning("DEV9: Socket: GetAdapter blocked by Android SELinux; using virtual NAT 10.0.2.2"); // ReliquaryAndroidSocketBypass',
-                  1,
-              )
-              # Replace early return after Failed to Get Adapter on __ANDROID__ with fallback adapterIP = {10, 0, 2, 2}
-              s_txt = re.sub(
-                  r'(Console\.Warning\("DEV9: Socket: GetAdapter blocked by Android SELinux; using virtual NAT 10\.0\.2\.2"\); // ReliquaryAndroidSocketBypass\s*)return;',
-                  r'\1adapterIP = {10, 0, 2, 2};',
-                  s_txt,
-                  count=1,
-              )
-              sock_cpp.write_text(s_txt, encoding="utf-8")
-              print("Patched sockets.cpp to bypass GetAdapter failure on Android.")
           PY
 
       - name: Commit and push
@@ -89,6 +39,6 @@ jobs:
           git config user.email "41898282+github-actions[bot]@https://github.com"
           git add src/pcsx2/DEV9
           if ! git diff --cached --quiet; then
-            git commit -m "Bypass Android SELinux GetAdapter failure and enable built-in DHCP server"
+            git commit -m "Assign std::string EmuConfig.DEV9.EthDevice = Auto in DEV9.cpp"
             git push origin HEAD
           fi
