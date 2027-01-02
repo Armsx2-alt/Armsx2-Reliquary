@@ -333,6 +333,7 @@ add_library(emucore SHARED
 	game_panels.cpp
 	remote_play.cpp
 	remote_play_upnp.cpp
+	NativeAddonBridge.cpp
 )
 
 # Android before 10 (API 29) has no ELF TLS. Its linker ignores R_AARCH64_TLSDESC, so the descriptor
