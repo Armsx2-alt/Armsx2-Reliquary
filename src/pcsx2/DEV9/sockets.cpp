@@ -213,6 +213,8 @@ SocketAdapter::SocketAdapter()
 	std::optional<MAC_Address> adMAC = AdapterUtils::GetAdapterMAC(&adapter);
 	if (!adMAC.has_value())
 		adMAC = MAC_Address{{{0x02, 0x00, 0x00, 0x12, 0x34, 0x56}}};
+	if (!adMAC.has_value())
+		adMAC = MAC_Address{{{0x02, 0x00, 0x00, 0x12, 0x34, 0x56}}};
 	if (adMAC.has_value())
 	{
 		MAC_Address hostMAC = adMAC.value();
