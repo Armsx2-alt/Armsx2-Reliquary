@@ -22,8 +22,9 @@ jobs:
           au_cpp = next(Path("src/pcsx2/DEV9").rglob("AdapterUtils.cpp"))
           txt = au_cpp.read_text(encoding="utf-8")
 
+          # Match any "int error = #ifdef __ANDROID__ ... #endif;" block regardless of whitespace/indentation
           txt, n = re.subn(
-              r'int\s+error\s*=\s*#ifdef __ANDROID__\s*AndroidGetIfAddrs\(&([A-Za-z0-9_]+)\)\s*#else\s*getifaddrs\(&\1\)\s*#endif\s*;',
+              r'int\s+error\s*=\s*#ifdef __ANDROID__\s*AndroidGetIfAddrs\s*\(\s*&([A-Za-z0-9_]+)\s*\)\s*#else\s*getifaddrs\s*\(\s*&\1\s*\)\s*#endif\s*;',
               r'''int error = 0;
           #ifdef __ANDROID__
           \terror = AndroidGetIfAddrs(&\1);
@@ -33,11 +34,42 @@ jobs:
               txt,
               count=1,
           )
+
+          # Fallback: if indentation inside the triple-quoted string shifted, match line-by-line
           if n == 0:
-              raise RuntimeError("Could not match broken int error = #ifdef block in AdapterUtils.cpp")
+              lines = txt.splitlines()
+              out = []
+              i = 0
+              while i < len(lines):
+                  if re.match(r'^\s*int\s+error\s*=\s*#ifdef __ANDROID__', lines[i]):
+                      indent = re.match(r'^(\s*)', lines[i]).group(1)
+                      # Extract argument inside AndroidGetIfAddrs(&arg)
+                      chunk = "\n".join(lines[i:i+6])
+                      m = re.search(r'AndroidGetIfAddrs\s*\(\s*&([A-Za-z0-9_]+)\s*\)', chunk)
+                      arg = m.group(1) if m else "tmp"
+                      out.append(f"{indent}int error = 0;")
+                      out.append("#ifdef __ANDROID__")
+                      out.append(f"{indent}error = AndroidGetIfAddrs(&{arg});")
+                      out.append("#else")
+                      out.append(f"{indent}error = getifaddrs(&{arg});")
+                      out.append("#endif")
+                      # Skip old lines through #endif
+                      while i < len(lines) and "#endif" not in lines[i]:
+                          i += 1
+                      i += 1
+                      n = 1
+                      continue
+                  out.append(lines[i])
+                  i += 1
+              txt = "\n".join(out) + "\n"
+
+          if n == 0:
+              raise RuntimeError("Could not find int error = #ifdef __ANDROID__ in AdapterUtils.cpp")
 
           au_cpp.write_text(txt, encoding="utf-8")
-          print("Fixed AdapterUtils.cpp getifaddrs statement cleanly.")
+          print("Fixed AdapterUtils.cpp lines 318-335:")
+          for idx, l in enumerate(txt.splitlines()[317:335], 318):
+              print(f"{idx}: {l}")
           PY
 
       - name: Commit and push
