@@ -23,10 +23,9 @@ jobs:
       - name: Stage Discord Social SDK for Gradle & CMake
         run: |
           mkdir -p src/platforms/android/app/libs discord-sdk/arm64-v8a
-          cp -f discord-sdk/*.aar src/platforms/android/app/libs/ 2>/dev/null || true
+          rm -f src/platforms/android/app/libs/discord_partner_sdk.aar
           unzip -j -o discord-sdk/discord_partner_sdk.aar "jni/arm64-v8a/*.so" -d discord-sdk/arm64-v8a/ 2>/dev/null || true
           ls -la discord-sdk discord-sdk/arm64-v8a src/platforms/android/app/libs
-
 
       - uses: actions/setup-java@v4
         with:
@@ -45,6 +44,17 @@ jobs:
         run: python3 app/src/main/cpp/3rdparty/shaderc/utils/git-sync-deps
 
       - run: rustup target add aarch64-linux-android
+
+      - name: Cache Gradle & CMake/Ninja Build Artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+            src/platforms/android/app/.cxx
+          key: android-build-${{ hashFiles('src/platforms/android/**/CMakeLists.txt', 'src/platforms/android/**/*.gradle.kts') }}
+          restore-keys: |
+            android-build-
 
       - name: Build APK (installs beside your current ARMSX2)
         working-directory: src/platforms/android
@@ -82,9 +92,9 @@ jobs:
             Official standalone release build #${{ github.run_number }} of Armsx2-Reliquary.
             - Self-contained source tree decoupled from upstream ARMSX2
             - Persistent signing key for seamless in-place updates
-            - Dynamic CPU & Readback hardware scaling
+            - Dynamic DEV9 host-subnet DHCP auto-resolver
             - Discord Social SDK & Friends integration
-            - Fractional LSFG (x1.25, x1.5, x1.75), DEV9 & Storage tools
+            - PCSX2 Qt Dark Fusion UI & Harddrive Disk Wizard panel
           files: |
             src/platforms/android/app/build/outputs/apk/**/*.apk
           draft: false
