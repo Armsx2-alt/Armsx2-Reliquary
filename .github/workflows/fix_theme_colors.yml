@@ -1,4 +1,4 @@
-name: Restore object Colors in ui/Colors.kt
+name: Fix Brush Property in ui/Colors.kt
 
 on:
   workflow_dispatch:
@@ -7,65 +7,43 @@ permissions:
   contents: write
 
 jobs:
-  restore-colors:
+  fix-brush:
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Rebuild object Colors in ui/Colors.kt from usages
+      - name: Make Brush property in ui/Colors.kt match MainActivityRuntime.kt
         run: |
           python3 - << 'PY'
           import re
           from pathlib import Path
 
           SRC = Path("src/platforms/android/app/src/main/java/com/armsx2")
-          props = set()
-          for kt in SRC.rglob("*.kt"):
-              txt = kt.read_text(encoding="utf-8", errors="ignore")
-              for m in re.findall(r'\bColors\.([A-Za-z0-9_]+)\b', txt):
-                  props.add(m)
+          rt_lines = (SRC / "runtime/MainActivityRuntime.kt").read_text(encoding="utf-8").splitlines()
+          brush_props = set()
+          for idx in (3913, 3993):
+              if idx < len(rt_lines):
+                  print(f"Line {idx+1}: {rt_lines[idx]}")
+                  for m in re.findall(r'\bColors\.([A-Za-z0-9_]+)\b', rt_lines[idx]):
+                      brush_props.add(m)
 
-          print("Found Colors.* properties:", sorted(props))
-
-          # Standard PCSX2 Reliquary Dark Fusion color values for any Colors.* property
-          preset_map = {
-              "Background": "Color(0xFF14171D)",
-              "Surface": "Color(0xFF1C2029)",
-              "SurfaceRaised": "Color(0xFF252B37)",
-              "SurfaceVariant": "Color(0xFF252B37)",
-              "Outline": "Color(0xFF343D4E)",
-              "Border": "Color(0xFF343D4E)",
-              "Primary": "Color(0xFF3B82F6)",
-              "Accent": "Color(0xFF38BDF8)",
-              "Text": "Color(0xFFF1F5F9)",
-              "TextPrimary": "Color(0xFFF1F5F9)",
-              "TextMuted": "Color(0xFF94A3B8)",
-              "TextSecondary": "Color(0xFF94A3B8)",
-              "Success": "Color(0xFF3DDC84)",
-              "Warning": "Color(0xFFF59E0B)",
-              "Danger": "Color(0xFFEF4444)",
-              "Error": "Color(0xFFEF4444)",
-              "Transparent": "Color(0x00000000)",
-              "White": "Color(0xFFFFFFFF)",
-              "Black": "Color(0xFF000000)",
-          }
-
-          lines = [
-              "package com.armsx2.ui",
-              "",
-              "import androidx.compose.ui.graphics.Color",
-              "",
-              "object Colors {",
-          ]
-          for p in sorted(props):
-              val = preset_map.get(p, "Color(0xFF3B82F6)")
-              lines.append(f"    val {p}: Color = {val}")
-          lines.append("}")
-          lines.append("")
-
-          (SRC / "ui/Colors.kt").write_text("\n".join(lines), encoding="utf-8")
-          print("Wrote clean object Colors to ui/Colors.kt")
+          colors_kt = SRC / "ui/Colors.kt"
+          txt = colors_kt.read_text(encoding="utf-8")
+          if "Brush" not in txt:
+              txt = txt.replace(
+                  "import androidx.compose.ui.graphics.Color",
+                  "import androidx.compose.ui.graphics.Brush\nimport androidx.compose.ui.graphics.Color",
+                  1,
+              )
+          for bp in brush_props:
+              txt = re.sub(
+                  rf'val {bp}: Color = [^\n]+',
+                  f'val {bp}: Brush = Brush.verticalGradient(listOf(Color(0xFF14171D), Color(0xFF1C2029)))',
+                  txt,
+              )
+              print(f"Converted Colors.{bp} to Brush.verticalGradient")
+          colors_kt.write_text(txt, encoding="utf-8")
           PY
 
       - name: Commit and push
@@ -74,6 +52,6 @@ jobs:
           git config user.email "41898282+github-actions[bot]@https://github.com"
           git add src/platforms/android/app/src/main/java/com/armsx2/ui/Colors.kt
           if ! git diff --cached --quiet; then
-            git commit -m "Restore object Colors in ui/Colors.kt"
+            git commit -m "Use Brush.verticalGradient for background brush in ui/Colors.kt"
             git push origin HEAD:main
           fi
