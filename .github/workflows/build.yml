@@ -99,3 +99,12 @@ jobs:
             src/platforms/android/app/build/outputs/apk/**/*.apk
           draft: false
           prerelease: false
+          done
+          rm -f reliquary.jks
+
+      - name: Upload Full/Addons APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ARMSX2-Reliquary-Full-1.1.${{ github.run_number }}
+          path: src/platforms/android/app/build/outputs/apk/**/*.apk
+          retention-days: 30
