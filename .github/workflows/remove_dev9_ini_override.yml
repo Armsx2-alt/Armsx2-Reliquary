@@ -1,0 +1,56 @@
+name: Remove dev9.ini Override from DEV9.cpp
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  remove-dev9-ini:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Strip ApplyDev9Ini() & DEV9_INI from DEV9.cpp
+        run: |
+          python3 - << 'PY'
+          import re
+          from pathlib import Path
+
+          dev9_cpp = Path("src/pcsx2/DEV9/DEV9.cpp")
+          txt = dev9_cpp.read_text(encoding="utf-8")
+
+          # 1. Remove DEV9_INI constant and ApplyDev9Ini() function definition
+          txt, n1 = re.subn(
+              r'// DEV9 has its own ini[\s\S]*?static void ApplyDev9Ini\(\)\s*\{[\s\S]*?\n\}\n',
+              '',
+              txt,
+              count=1,
+          )
+
+          # 2. Remove ApplyDev9Ini(); calls in DEV9open() and DEV9CheckChanges()
+          txt, n2 = re.subn(r'\n\s*ApplyDev9Ini\(\);', '', txt)
+
+          # 3. Auto-delete any existing dev9.ini on boot so it never lingers
+          if "ReliquaryEnsureAndroidDev9Net()" in txt and "dev9.ini" not in txt:
+              txt = txt.replace(
+                  "ReliquaryEnsureAndroidDev9Net();",
+                  'FileSystem::DeleteFilePath("/storage/emulated/0/Android/ArmReliquary/dev9.ini");\n\t\tReliquaryEnsureAndroidDev9Net();',
+                  1,
+              )
+
+          dev9_cpp.write_text(txt, encoding="utf-8")
+          print(f"Removed ApplyDev9Ini definition (matches={n1}) and call sites (matches={n2})")
+          PY
+
+      - name: Commit and push
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@https://github.com"
+          git add src/pcsx2/DEV9/DEV9.cpp
+          if ! git diff --cached --quiet; then
+            git commit -m "Remove hardcoded dev9.ini override in DEV9.cpp"
+            git push origin HEAD
+          fi
