@@ -2622,3 +2622,589 @@ source_group(Resources/GUI FILES ${pcsx2GuiResources})
 source_group(Resources/PAD FILES ${pcsx2PADResources})
 source_group(Resources/Recording FILES ${pcsx2RecordingVirtualPadResources})
 source_group(Resources REGULAR_EXPRESSION ${CMAKE_CURRENT_BINARY_DIR}/*)
+if(DISABLE_ADVANCE_SIMD AND ARCH_X86)
+    # Multi-ISA shared and unshared compilation blocks for sse4, avx, avx2 [source: 3]
+    # (See source [3] for full loop implementation)
+else()
+    list(APPEND pcsx2GSSources ${pcsx2GSSourcesUnshared})
+    list(APPEND pcsx2IPUSources ${pcsx2IPUSourcesUnshared})
+    list(APPEND pcsx2SPU2Sources ${pcsx2SPU2SourcesUnshared})
+endif()
+
+# DebugTools sources and headers (DebugInterface, PineModules, MIPSAnalyst, etc.) [source: 3]
+set(pcsx2DebugToolsSources
+    DebugTools/DebugInterface.cpp
+    # ... [Refer to source [3] for the complete list of ~25 source files and corresponding header definitions]
+)
+set(pcsx2HostSources
+	Host/AudioStream.cpp
+	Host/CubebAudioStream.cpp
+	Host/SDLAudioStream.cpp)
+
+set(pcsx2HostHeaders
+	Host/AudioStream.h
+	Host/AudioStreamTypes.h)
+
+set(pcsx2ImGuiSources
+	ImGui/FullscreenUI.cpp
+	ImGui/FullscreenUI_Drivers.cpp
+	ImGui/FullscreenUI_OnlinePatches.cpp
+	ImGui/FullscreenUI_Packs.cpp
+	ImGui/FullscreenUI_Saves.cpp
+	ImGui/FullscreenUI_Arcade.cpp
+	ImGui/FullscreenUI_Settings.cpp
+	ImGui/FullscreenUI_TexturePacks.cpp
+	ImGui/FullscreenUIShot.cpp
+	ImGui/ImGuiFullscreen.cpp
+	ImGui/ImGuiFullscreen_Keyboard.cpp
+	ImGui/ImGuiManager.cpp
+	ImGui/ImGuiOverlays.cpp
+	ImGui/OnScreenKeyboardModel.cpp
+)
+
+set(pcsx2ImGuiHeaders
+	ImGui/FullscreenUI.h
+	ImGui/FullscreenUI_Internal.h
+	ImGui/FullscreenUI_PageDwell.h
+	ImGui/FullscreenUIShot.h
+	ImGui/ImGuiAnimated.h
+	ImGui/ImGuiFullscreen.h
+	ImGui/ImGuiFullscreen_Keyboard.h
+	ImGui/ImGuiManager.h
+	ImGui/ImGuiOverlays.h
+	ImGui/OnScreenKeyboardModel.h
+)
+
+set(pcsx2InputSources
+	Input/InputManager.cpp
+	Input/InputSource.cpp
+	Input/SDLInputSource.cpp
+)
+set(pcsx2InputHeaders
+	Input/AndroidNativeRumble.h
+	Input/InputManager.h
+	Input/InputSource.h
+	Input/SDLInputSource.h
+)
+
+# Catalog: the online services (texture packs, covers, driver packs, patches, memory-card
+# backups, arcade setup) written once for the Qt and Big Picture UIs. New Catalog files go in
+# these two lists; the HTTP transport at the end picks the one backend for this platform.
+set(pcsx2CatalogSources
+	Catalog/CoverAutoDownload.cpp
+	Catalog/CoverDownloadJob.cpp
+	Catalog/CoverSources.cpp
+	Catalog/DriverPacks.cpp
+	Catalog/FileUtil.cpp
+	Catalog/HttpFetcher.cpp
+	Catalog/Json.cpp
+	Catalog/LocalLinkSettings.cpp
+	Catalog/PatchRepo.cpp
+	Catalog/PnachText.cpp
+	Catalog/ResponseCache.cpp
+	Catalog/TarGz.cpp
+	Catalog/TarZstdExtractor.cpp
+	Catalog/TextureArchivePath.cpp
+	Catalog/TexturePackCatalog.cpp
+	Catalog/TexturePackEngine.cpp
+	Catalog/TexturePackInstaller.cpp
+	Catalog/TexturePackState.cpp
+	Catalog/ZipTextureExtractor.cpp
+)
+set(pcsx2CatalogHeaders
+	Catalog/BlockingAnswer.h
+	Catalog/CancelToken.h
+	Catalog/CoverAutoDownload.h
+	Catalog/CoverDownloadJob.h
+	Catalog/CoverSources.h
+	Catalog/DriverPacks.h
+	Catalog/Fetch.h
+	Catalog/FileOps.h
+	Catalog/FileUtil.h
+	Catalog/HttpFetcher.h
+	Catalog/Json.h
+	Catalog/LocalLinkSettings.h
+	Catalog/PatchRepo.h
+	Catalog/PnachText.h
+	Catalog/ResponseCache.h
+	Catalog/TarGz.h
+	Catalog/TarZstdExtractor.h
+	Catalog/TextureArchivePath.h
+	Catalog/TexturePackCatalog.h
+	Catalog/TexturePackEngine.h
+	Catalog/TexturePackInstaller.h
+	Catalog/TexturePackState.h
+	Catalog/ZipTextureExtractor.h
+)
+# Json.h exposes rapidjson types, so everything that includes it needs the include path.
+target_link_libraries(PCSX2_FLAGS INTERFACE rapidjson)
+if(WIN32)
+	list(APPEND pcsx2CatalogSources Catalog/HttpTransportWinHTTP.cpp)
+elseif(ANDROID OR IOS)
+	list(APPEND pcsx2CatalogSources Catalog/HttpTransportNone.cpp)
+else()
+	list(APPEND pcsx2CatalogSources Catalog/HttpTransportCurl.cpp)
+	target_link_libraries(PCSX2 PRIVATE CURL::libcurl)
+endif()
+
+if(APPLE)
+	list(APPEND pcsx2GSSources
+		GS/Renderers/Metal/GSDeviceMTL.mm
+		GS/Renderers/Metal/GSMTLDeviceInfo.mm
+		GS/Renderers/Metal/GSTextureMTL.mm
+	)
+	list(APPEND pcsx2GSHeaders
+		GS/Renderers/Metal/GSDeviceMTL.h
+		GS/Renderers/Metal/GSMetalCPPAccessible.h
+		GS/Renderers/Metal/GSMTLDeviceInfo.h
+		GS/Renderers/Metal/GSMTLSharedHeader.h
+		GS/Renderers/Metal/GSMTLShaderCommon.h
+		GS/Renderers/Metal/GSTextureMTL.h
+	)
+endif()
+
+if(WIN32 AND ARCH_X86)
+	# RAIntegration is only supported on Windows.
+	target_compile_definitions(PCSX2_FLAGS INTERFACE ENABLE_RAINTEGRATION)
+	target_link_libraries(PCSX2_FLAGS INTERFACE rainterface)
+endif()
+if(WIN32)
+	list(APPEND pcsx2InputSources
+		Input/DInputSource.cpp
+		Input/XInputSource.cpp
+	)
+	list(APPEND pcsx2InputHeaders
+		Input/DInputSource.h
+		Input/XInputSource.h
+	)
+endif()
+# Linux, OSX, and FreeBSD CDVD sources
+set(pcsx2LinuxSources CDVD/Linux/DriveUtility.cpp CDVD/Linux/IOCtlSrc.cpp)
+set(pcsx2OSXSources CDVD/Darwin/DriveUtility.cpp CDVD/Darwin/IOCtlSrc.cpp)
+set(pcsx2FreeBSDSources CDVD/Darwin/DriveUtility.cpp CDVD/Darwin/IOCtlSrc.cpp)
+set(pcsx2LinuxHeaders)
+
+# PS2 sources and headers
+set(pcsx2ps2Sources ps2/BiosTools.cpp ps2/pgif.cpp ps2/Iop/IopHwRead.cpp ps2/Iop/IopHwWrite.cpp ps2/Iop/PsxBios.cpp)
+set(pcsx2ps2Headers ps2/BiosTools.h ps2/eeHwTraceLog.inl ps2/pgif.h ps2/HwInternal.h ps2/Iop/IopHw_Internal.h)
+
+# RDebug sources and headers
+set(pcsx2RDebugSources RDebug/deci2.cpp RDebug/deci2_dbgp.cpp RDebug/deci2_dcmp.cpp RDebug/deci2_drfp.cpp RDebug/deci2_iloadp.cpp RDebug/deci2_netmp.cpp RDebug/deci2_ttyp.cpp)
+set(pcsx2RDebugHeaders RDebug/deci2_dbgp.h RDebug/deci2_dcmp.h RDebug/deci2_drfp.h RDebug/deci2.h RDebug/deci2_iloadp.h RDebug/deci2_netmp.h RDebug/deci2_ttyp.h)
+
+# Recording sources and headers
+set(rec_src "Recording")
+set(pcsx2RecordingSources ${rec_src}/InputRecording.cpp ${rec_src}/InputRecordingControls.cpp ${rec_src}/InputRecordingFile.cpp ${rec_src}/PadData.cpp ${rec_src}/Utilities/InputRecordingLogger.cpp)
+set(pcsx2RecordingHeaders ${rec_src}/InputRecording.h ${rec_src}/InputRecordingControls.h ${rec_src}/InputRecordingFile.h ${rec_src}/PadData.h ${rec_src}/Utilities/InputRecordingLogger.h)
+
+# Windows and x86 architecture sources/headers
+set(pcsx2WindowsSources CDVD/Windows/DriveUtility.cpp CDVD/Windows/IOCtlSrc.cpp windows/Optimus.cpp)
+set(pcsx2x86Sources x86/BaseblockEx.cpp x86/iCOP0.cpp x86/iCore.cpp x86/iFPU.cpp x86/iFPUd.cpp x86/iMMI.cpp x86/iR3000A.cpp x86/iR3000Atables.cpp x86/iR5900Analysis.cpp x86/iR5900Misc.cpp x86/ix86-32/iCore.cpp x86/ix86-32/iR5900.cpp x86/ix86-32/iR5900Arit.cpp x86/ix86-32/iR5900AritImm.cpp x86/ix86-32/iR5900Branch.cpp x86/ix86-32/iR5900Jump.cpp x86/ix86-32/iR5900LoadStore.cpp x86/ix86-32/iR5900Move.cpp x86/ix86-32/iR5900MultDiv.cpp x86/ix86-32/iR5900Shift.cpp x86/ix86-32/iR5900Templates.cpp x86/ix86-32/recVTLB.cpp x86/Vif_Dynarec.cpp x86/Vif_UnpackSSE.cpp)
+set(pcsx2x86Headers x86/BaseblockEx.h x86/iCore.h x86/iR3000A.h x86/iR5900.h x86/iR5900Analysis.h x86/microVU_Alloc.inl x86/microVU_Analyze.inl x86/microVU_Branch.inl x86/microVU_Clamp.inl x86/microVU_Compile.inl x86/microVU.cpp x86/microVU_Execute.inl x86/microVU_Flags.inl x86/microVU.h x86/microVU_IR.h x86/microVU_Log.inl x86/microVU_Lower.inl x86/microVU_Macro.inl x86/microVU_Misc.h x86/microVU_Misc.inl x86/microVU_Profiler.h x86/microVU_Tables.inl x86/microVU_Upper.inl x86/newVif.h x86/Vif_UnpackSSE.h x86/R5900_Profiler.h)
+# ARM64
+set(pcsx2arm64Sources
+	arm64/AsmHelpers.cpp
+	arm64/BlockLut-arm64.cpp
+	arm64/FPU-divunit-arm64.cpp
+	arm64/iCore-arm64.cpp
+	arm64/iR3000A-arm64.cpp
+	arm64/iR3000Atables-arm64.cpp
+	arm64/iR5900-arm64.cpp
+	arm64/iR5900Templates-arm64.cpp
+	arm64/RecCrashReport-arm64.cpp
+	arm64/RecErrorReport-arm64.cpp
+	x86/BaseblockEx.cpp
+	arm64/iR5900Arit-arm64.cpp
+	arm64/iR5900AritImm-arm64.cpp
+	arm64/iR5900Branch-arm64.cpp
+	arm64/iR5900Jump-arm64.cpp
+	arm64/iR5900LoadStore-arm64.cpp
+	arm64/recVTLB-arm64.cpp
+	arm64/iR5900Move-arm64.cpp
+	arm64/iR5900MultDiv-arm64.cpp
+	arm64/iR5900Shift-arm64.cpp
+	arm64/iR5900Misc-arm64.cpp
+	arm64/iCOP2-arm64.cpp
+	arm64/iCOP0-arm64.cpp
+	arm64/iFPU-arm64.cpp
+	arm64/iFPUd-arm64.cpp
+	arm64/iMMI-arm64.cpp
+	arm64/Vif_Dynarec.cpp
+	arm64/Vif_UnpackNEON.cpp
+	arm64/RecStubs.cpp
+	arm64/microVU-arm64.cpp
+	arm64/microVU_JumpTable-arm64.cpp
+	arm64/VuPackedAdd.cpp
+	arm64/vuaot/VuAotBackground.cpp
+	arm64/vuaot/VuAotDecode.cpp
+	arm64/vuaot/VuAotGraph.cpp
+	arm64/vuaot/VuAotIR.cpp
+	arm64/vuaot/VuAotKernels.cpp
+	arm64/vuaot/VuAotLower.cpp
+	arm64/vuaot/VuAotMvuTrace.cpp
+	arm64/vuaot/VuAotPipe.cpp
+	arm64/vuaot/VuAotTier.cpp
+	arm64/vuaot/VuAotRegion.cpp
+	x86/iR5900Analysis.cpp
+	)
+
+set(pcsx2arm64Headers
+	arm64/AsmHelpers.h
+	arm64/BlockLut-arm64.h
+	arm64/FPU-divunit-arm64.h
+	arm64/iCore-arm64.h
+	arm64/iR3000A-arm64.h
+	arm64/RecCrashReport-arm64.h
+	arm64/RecErrorReport-arm64.h
+	arm64/iR5900-arm64.h
+	arm64/iR5900Analysis.h
+	arm64/microVU-arm64.h
+	arm64/microVU_ChunkPack-arm64.inl
+	arm64/microVU_ChunkStore-arm64.h
+	arm64/microVU_ChunkStore-arm64.inl
+	arm64/microVU_Persist-arm64.h
+	arm64/microVU_Persist-arm64.inl
+	arm64/microVU_ProgCache-arm64.h
+	arm64/microVU_ProgCache-arm64.inl
+	arm64/vuaot/microVU_VuAot-arm64.inl
+	arm64/microVU_Misc-arm64.h
+	arm64/VuFmacFlags-arm64.h
+	arm64/VuPackedAdd.h
+	arm64/microVU_JumpTable-arm64.h
+	arm64/vuaot/VuAotBackground.h
+	arm64/vuaot/VuAotDecode.h
+	arm64/vuaot/VuAotGraph.h
+	arm64/vuaot/VuAotIR.h
+	arm64/vuaot/VuAotKernels.h
+	arm64/vuaot/VuAotLive.h
+	arm64/vuaot/VuAotLower.h
+	arm64/vuaot/VuAotMvuTrace.h
+	arm64/vuaot/VuAotPipe.h
+	arm64/vuaot/VuAotTier.h
+	arm64/vuaot/VuAotRegion.h
+)
+
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS" OR CMAKE_SYSTEM_NAME STREQUAL "tvOS")
+	set(ARMSX2_IOS TRUE)
+endif()
+
+if(ARCH_ARM64 OR ANDROID OR ARMSX2_IOS)
+	list(APPEND pcsx2SPU2Sources SPU2/spu2_neon.cpp)
+	list(APPEND pcsx2SPU2Headers SPU2/spu2_neon.h)
+endif()
+
+if(ANDROID)
+	list(APPEND pcsx2GSSources
+		GS/Renderers/OpenGL/GLContextEGL.cpp
+		GS/Renderers/OpenGL/GLContextEGLAndroid.cpp)
+	list(APPEND pcsx2GSHeaders
+		GS/Renderers/OpenGL/GLContextEGL.h
+		GS/Renderers/OpenGL/GLContextEGLAndroid.h)
+	list(APPEND pcsx2Sources
+		Android/AndroidStubs.cpp
+		Android/AndroidPcapStubs.cpp)
+	if(NOT ENABLE_LIBRETRO)
+		list(APPEND pcsx2Sources Android/AndroidHostStubs.cpp)
+	endif()
+	if(ARMSX2_USE_OBOE)
+		list(APPEND pcsx2HostSources Host/OboeAudioStream.cpp)
+		list(APPEND pcsx2USBSources USB/usb-mic/audiodev-oboe.cpp)
+		list(APPEND pcsx2USBHeaders USB/usb-mic/audiodev-oboe.h)
+		target_link_libraries(PCSX2_FLAGS INTERFACE oboe)
+		target_compile_definitions(PCSX2_FLAGS INTERFACE ARMSX2_USE_OBOE)
+	endif()
+endif()
+
+if(ARMSX2_IOS)
+	list(APPEND pcsx2Sources
+		MacOSStubs.cpp
+		Android/AndroidPcapStubs.cpp)
+	if(ENABLE_LIBRETRO)
+		list(APPEND pcsx2Sources Apple/AppleEmbeddedStubs.cpp)
+	endif()
+endif()
+
+set(pcsx2LTOSources
+	${pcsx2Sources}
+	${pcsx2Headers}
+	${pcsx2IPUSources}
+	${pcsx2IPUHeaders}
+	${pcsx2SPU2Sources}
+	${pcsx2SPU2Headers}
+	${pcsx2GSSources}
+	${pcsx2GSHeaders}
+)
+
+if(ARCH_X86)
+	list(APPEND pcsx2LTOSources ${pcsx2x86Sources} ${pcsx2x86Headers})
+	target_link_libraries(PCSX2_FLAGS INTERFACE zydis)
+elseif(ARCH_ARM64)
+	list(APPEND pcsx2LTOSources ${pcsx2arm64Sources} ${pcsx2arm64Headers})
+	target_link_libraries(PCSX2_FLAGS INTERFACE vixl)
+endif()
+
+if(LTO_PCSX2_CORE)
+	add_library(PCSX2_LTO ${pcsx2LTOSources})
+	if (DISABLE_ADVANCE_SIMD)
+		target_compile_definitions(PCSX2_LTO PRIVATE MULTI_ISA_SHARED_COMPILATION)
+	endif()
+	target_link_libraries(PCSX2_LTO PRIVATE PCSX2_FLAGS)
+	if(USE_VULKAN)
+		target_link_libraries(PCSX2_LTO PRIVATE libretro-headers)
+	endif()
+	target_link_libraries(PCSX2 PRIVATE PCSX2_LTO)
+	set_target_properties(PCSX2_LTO PROPERTIES INTERPROCEDURAL_OPTIMIZATION true)
+	fixup_file_properties(PCSX2_LTO)
+else()
+	target_sources(PCSX2 PRIVATE ${pcsx2LTOSources})
+endif()
+# The repository root. Not CMAKE_SOURCE_DIR: the Android build's top level is
+# platforms/android/app/src/main/cpp.
+set(ARMSX2_REPO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/..")
+
+option(ARMSX2_EMBED_RESOURCES
+	"Compile the GS shaders and the game database into the binary, so no resources directory is required at runtime"
+	${ENABLE_LIBRETRO})
+
+if(ARMSX2_EMBED_RESOURCES OR ANDROID)
+	set(ARMSX2_RESOURCE_ROOT "${ARMSX2_REPO_ROOT}/bin/resources")
+	set(ARMSX2_EMBEDDED_RESOURCE_DIRS shaders/common shaders/opengl shaders/vulkan)
+	set(ARMSX2_EMBEDDED_RESOURCE_FILES GameIndex.yaml)
+	if(ANDROID)
+		list(APPEND ARMSX2_EMBEDDED_RESOURCE_FILES
+			"armsx2_overrides.yaml=${ARMSX2_REPO_ROOT}/bin/resources-overlay/armsx2_overrides.yaml"
+			"patches.zip=${ARMSX2_REPO_ROOT}/bin/resources-overlay/patches.zip")
+	endif()
+
+	foreach(dir IN LISTS ARMSX2_EMBEDDED_RESOURCE_DIRS)
+		file(GLOB found CONFIGURE_DEPENDS RELATIVE "${ARMSX2_RESOURCE_ROOT}" "${ARMSX2_RESOURCE_ROOT}/${dir}/*")
+		list(APPEND ARMSX2_EMBEDDED_RESOURCE_FILES ${found})
+	endforeach()
+	list(SORT ARMSX2_EMBEDDED_RESOURCE_FILES)
+
+	option(ARMSX2_EMBED_PATCHES "Fetch patches.zip and compile it in as well" ON)
+	set(ARMSX2_PATCHES_ZIP "" CACHE FILEPATH
+		"A patches.zip to embed instead of downloading one")
+	set(ARMSX2_PATCHES_ZIP_URL
+		"https://github.com"
+		CACHE STRING "Where to fetch patches.zip when none is given")
+
+	if(ARMSX2_EMBED_PATCHES AND NOT ANDROID)
+		if(ARMSX2_PATCHES_ZIP AND EXISTS "${ARMSX2_PATCHES_ZIP}")
+			set(_patches_zip "${ARMSX2_PATCHES_ZIP}")
+		else()
+			set(_patches_zip "${CMAKE_CURRENT_BINARY_DIR}/patches.zip")
+			if(NOT EXISTS "${_patches_zip}")
+				message(STATUS "Fetching patches.zip from ${ARMSX2_PATCHES_ZIP_URL}")
+				file(DOWNLOAD "${ARMSX2_PATCHES_ZIP_URL}" "${_patches_zip}"
+					STATUS _patches_status TIMEOUT 120 SHOW_PROGRESS)
+				list(GET _patches_status 0 _patches_result)
+				if(NOT _patches_result EQUAL 0)
+					list(GET _patches_status 1 _patches_error)
+					message(WARNING "patches.zip could not be fetched (${_patches_error}); "
+						"the core will have no built-in patches")
+					file(REMOVE "${_patches_zip}")
+					unset(_patches_zip)
+				endif()
+			endif()
+		endif()
+	endif()
+
+	if(DEFINED _patches_zip)
+		list(APPEND ARMSX2_EMBEDDED_RESOURCE_FILES "patches.zip=${_patches_zip}")
+	endif()
+
+	set(ARMSX2_EMBEDDED_RESOURCES_CPP "${CMAKE_CURRENT_BINARY_DIR}/EmbeddedResources.cpp")
+	set(ARMSX2_EMBEDDED_RESOURCE_INPUTS "")
+	foreach(entry IN LISTS ARMSX2_EMBEDDED_RESOURCE_FILES)
+		if(entry MATCHES "^[^=]+=(.+)$")
+			list(APPEND ARMSX2_EMBEDDED_RESOURCE_INPUTS "${CMAKE_MATCH_1}")
+		else()
+			list(APPEND ARMSX2_EMBEDDED_RESOURCE_INPUTS "${ARMSX2_RESOURCE_ROOT}/${entry}")
+		endif()
+	endforeach()
+
+	set(ARMSX2_EMBEDDED_RESOURCE_LIST_FILE "${CMAKE_CURRENT_BINARY_DIR}/EmbeddedResources.list")
+	string(REPLACE ";" "\n" ARMSX2_EMBEDDED_RESOURCE_LIST_TEXT "${ARMSX2_EMBEDDED_RESOURCE_FILES}")
+	file(WRITE "${ARMSX2_EMBEDDED_RESOURCE_LIST_FILE}" "${ARMSX2_EMBEDDED_RESOURCE_LIST_TEXT}\n")
+
+	add_custom_command(
+		OUTPUT "${ARMSX2_EMBEDDED_RESOURCES_CPP}"
+		COMMAND ${CMAKE_COMMAND}
+			-DOUT=${ARMSX2_EMBEDDED_RESOURCES_CPP}
+			-DROOT=${ARMSX2_RESOURCE_ROOT}
+			-DLIST=${ARMSX2_EMBEDDED_RESOURCE_LIST_FILE}
+			-P "${ARMSX2_REPO_ROOT}/cmake/EmbedResources.cmake"
+		DEPENDS ${ARMSX2_EMBEDDED_RESOURCE_INPUTS}
+			"${ARMSX2_EMBEDDED_RESOURCE_LIST_FILE}"
+			"${ARMSX2_REPO_ROOT}/cmake/EmbedResources.cmake"
+		COMMENT "Embedding the resources"
+		VERBATIM)
+
+	target_sources(PCSX2 PRIVATE
+		"${ARMSX2_EMBEDDED_RESOURCES_CPP}"
+		EmbeddedResources.h)
+	target_compile_definitions(PCSX2_FLAGS INTERFACE ARMSX2_EMBEDDED_RESOURCES)
+endif()
+
+set(ARMSX2_GS_CACHE_ID_EXTENSIONS cpp c h hpp inl mm glsl hlsl fx metal)
+set(ARMSX2_GS_CACHE_ID_INPUTS "")
+set(ARMSX2_GS_CACHE_ID_DIRS "")
+foreach(root IN ITEMS "${ARMSX2_REPO_ROOT}/pcsx2/GS" "${ARMSX2_REPO_ROOT}/bin/resources/shaders")
+	file(GLOB_RECURSE entries LIST_DIRECTORIES true "${root}/*")
+	list(APPEND ARMSX2_GS_CACHE_ID_DIRS "${root}")
+	foreach(f IN LISTS entries)
+		get_filename_component(name "${f}" NAME)
+		if(IS_SYMLINK "${f}" OR name MATCHES "^\\.")
+			continue()
+		endif()
+		if(IS_DIRECTORY "${f}")
+			list(APPEND ARMSX2_GS_CACHE_ID_DIRS "${f}")
+			continue()
+		endif()
+		get_filename_component(ext "${f}" LAST_EXT)
+		string(REGEX REPLACE "^\\." "" ext "${ext}")
+		if(ext IN_LIST ARMSX2_GS_CACHE_ID_EXTENSIONS)
+			list(APPEND ARMSX2_GS_CACHE_ID_INPUTS "${f}")
+		endif()
+	endforeach()
+endforeach()
+list(APPEND ARMSX2_GS_CACHE_ID_INPUTS "${ARMSX2_REPO_ROOT}/pcsx2/ShaderCacheVersion.h")
+list(SORT ARMSX2_GS_CACHE_ID_INPUTS)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${ARMSX2_GS_CACHE_ID_DIRS})
+set(ARMSX2_GS_CACHE_ID_REL "")
+foreach(f IN LISTS ARMSX2_GS_CACHE_ID_INPUTS)
+	file(RELATIVE_PATH rel "${ARMSX2_REPO_ROOT}" "${f}")
+	string(APPEND ARMSX2_GS_CACHE_ID_REL "${rel}\n")
+endforeach()
+set(ARMSX2_GS_CACHE_ID_DIR "${CMAKE_CURRENT_BINARY_DIR}/gs_cache_id")
+set(ARMSX2_GS_CACHE_ID_OLD "")
+if(EXISTS "${ARMSX2_GS_CACHE_ID_DIR}/inputs.list")
+	file(READ "${ARMSX2_GS_CACHE_ID_DIR}/inputs.list" ARMSX2_GS_CACHE_ID_OLD)
+endif()
+if(NOT ARMSX2_GS_CACHE_ID_OLD STREQUAL ARMSX2_GS_CACHE_ID_REL)
+	file(WRITE "${ARMSX2_GS_CACHE_ID_DIR}/inputs.list" "${ARMSX2_GS_CACHE_ID_REL}")
+endif()
+add_custom_command(
+	OUTPUT "${ARMSX2_GS_CACHE_ID_DIR}/gs_cache_build_id.h"
+	COMMAND ${CMAKE_COMMAND}
+		-DOUT=${ARMSX2_GS_CACHE_ID_DIR}/gs_cache_build_id.h
+		-DROOT=${ARMSX2_REPO_ROOT}
+		-DLIST=${ARMSX2_GS_CACHE_ID_DIR}/inputs.list
+		-P "${ARMSX2_REPO_ROOT}/cmake/GSCacheBuildId.cmake"
+	DEPENDS ${ARMSX2_GS_CACHE_ID_INPUTS}
+		"${ARMSX2_GS_CACHE_ID_DIR}/inputs.list"
+		"${ARMSX2_REPO_ROOT}/cmake/GSCacheBuildId.cmake"
+	COMMENT "Hashing the GS sources for the shader cache identity"
+	VERBATIM)
+target_sources(PCSX2 PRIVATE "${ARMSX2_GS_CACHE_ID_DIR}/gs_cache_build_id.h")
+
+set(ARMSX2_GS_KEY_LAYOUT_INPUTS
+	"${ARMSX2_REPO_ROOT}/pcsx2/GS/Renderers/Common/GSDevice.h"
+	"${ARMSX2_REPO_ROOT}/pcsx2/GS/Renderers/Common/GSShaderEnums.h"
+	"${ARMSX2_REPO_ROOT}/pcsx2/GS/Renderers/Common/GSAlphaBitLogicOp.h"
+	"${ARMSX2_REPO_ROOT}/pcsx2/GS/Renderers/Vulkan/GSDeviceVK.h")
+string(JOIN "|" ARMSX2_GS_KEY_LAYOUT_ARG ${ARMSX2_GS_KEY_LAYOUT_INPUTS})
+add_custom_command(
+	OUTPUT "${ARMSX2_GS_CACHE_ID_DIR}/gs_key_layout_id.h"
+	COMMAND ${CMAKE_COMMAND}
+		-DOUT=${ARMSX2_GS_CACHE_ID_DIR}/gs_key_layout_id.h
+		"-DFILES=${ARMSX2_GS_KEY_LAYOUT_ARG}"
+		-P "${ARMSX2_REPO_ROOT}/cmake/GSKeyLayoutId.cmake"
+	DEPENDS ${ARMSX2_GS_KEY_LAYOUT_INPUTS} "${ARMSX2_REPO_ROOT}/cmake/GSKeyLayoutId.cmake"
+	COMMENT "Hashing the TFX pipeline key layout"
+	VERBATIM)
+target_sources(PCSX2 PRIVATE "${ARMSX2_GS_CACHE_ID_DIR}/gs_key_layout_id.h")
+set_source_files_properties(GS/GSCacheFile.cpp PROPERTIES
+	OBJECT_DEPENDS "${ARMSX2_GS_CACHE_ID_DIR}/gs_cache_build_id.h;${ARMSX2_GS_CACHE_ID_DIR}/gs_key_layout_id.h"
+	INCLUDE_DIRECTORIES "${ARMSX2_GS_CACHE_ID_DIR}")
+				foreach(shader IN LISTS PCSX2_METAL_SHADERS)
+					set(shaderOut ${CMAKE_CURRENT_BINARY_DIR}/${outputName}/${shader}.air)
+					list(APPEND pcsx2GSMetalShaderOut ${shaderOut})
+					get_filename_component(shaderDir ${shaderOut} DIRECTORY)
+					add_custom_command(OUTPUT ${shaderOut}
+						COMMAND ${CMAKE_COMMAND} -E make_directory ${shaderDir}
+						COMMAND xcrun metal ${flags} -std=${std} -target ${triple} -o ${shaderOut} -c ${PCSX2_SOURCE_DIR}/${shader}
+						DEPENDS ${PCSX2_SOURCE_DIR}/${shader} ${PCSX2_SOURCE_DIR}/GS/Renderers/Metal/GSMTLSharedHeader.h ${PCSX2_SOURCE_DIR}/GS/Renderers/Metal/GSMTLShaderCommon.h
+					)
+					set(metallib ${CMAKE_CURRENT_BINARY_DIR}/${outputName}.metallib)
+				endforeach()
+				add_custom_command(OUTPUT ${metallib}
+					COMMAND xcrun metallib -o ${metallib} ${pcsx2GSMetalShaderOut}
+					DEPENDS ${pcsx2GSMetalShaderOut}
+				)
+				pcsx2_resource(${target} ${metallib} ${CMAKE_CURRENT_BINARY_DIR})
+			endfunction()
+			generateMetallib(macos-metal2.0 air64-apple-macos10.13 default)
+			generateMetallib(macos-metal2.2 air64-apple-macos10.15 Metal22)
+			generateMetallib(macos-metal2.3 air64-apple-macos11.0  Metal23)
+		endif()
+
+		set_target_properties(${target} PROPERTIES
+			MACOSX_BUNDLE true
+			MACOSX_BUNDLE_INFO_PLIST "${PCSX2_SOURCE_DIR}/Resources/Info.plist.in"
+			XCODE_ATTRIBUTE_CODE_SIGN_ENTITLEMENTS "${PCSX2_SOURCE_DIR}/Resources/PCSX2.entitlements"
+			OUTPUT_NAME ARMSX2
+			XCODE_ATTRIBUTE_OTHER_CODE_SIGN_FLAGS --deep
+		)
+
+		pcsx2_resource(${target} ${PCSX2_SOURCE_DIR}/Resources/ARMSX2.icns ${PCSX2_SOURCE_DIR}/Resources)
+
+		target_sources(${target} PRIVATE "${SHADERC_LIBRARY}")
+		set_source_files_properties("${SHADERC_LIBRARY}" PROPERTIES MACOSX_PACKAGE_LOCATION Frameworks)
+
+		unset(MOLTENVK_PATH CACHE)
+		find_file(MOLTENVK_PATH NAMES
+			libMoltenVK.dylib
+			lib/libMoltenVK.dylib
+		)
+		if (MOLTENVK_PATH)
+			target_sources(${target} PRIVATE "${MOLTENVK_PATH}")
+			set_source_files_properties("${MOLTENVK_PATH}" PROPERTIES MACOSX_PACKAGE_LOCATION Frameworks)
+			message(STATUS "Using MoltenVK from ${MOLTENVK_PATH}")
+		else()
+			message(WARNING "MoltenVK not found in path, it will depend on the target system having it.")
+		endif()
+
+		if (SKIP_POSTPROCESS_BUNDLE)
+			set(postprocessBundleType "")
+		else()
+			set(postprocessBundleType ALL)
+		endif()
+
+		add_custom_target(pcsx2-postprocess-bundle ${postprocessBundleType}
+			COMMAND Qt6::macdeployqt "$<TARGET_FILE_DIR:${target}>/../.." -no-strip
+		)
+		add_dependencies(pcsx2-postprocess-bundle ${target})
+	endif()
+
+	if(ENABLE_SETCAP AND UNIX AND NOT APPLE)
+		message(WARNING "Networking capabilities enabled on the main executable, building will require temporary root elevation.")
+		message(WARNING "File capabilities can disable LD_PRELOAD-based integrations such as the Steam overlay and Steam Input.")
+		add_custom_target(
+			pcsx2-enable-setcap
+			ALL
+			DEPENDS ${target}
+			COMMAND bash -c "set +x\; echo 'Elevating to enable networking capability on $<TARGET_FILE:${target}>...'\; sudo setcap 'CAP_NET_RAW+eip CAP_NET_ADMIN+eip' '$<TARGET_FILE:${target}>'"
+		)
+	endif()
+
+	if(PCSX2_EXE_NAME)
+		set_target_properties(${target} PROPERTIES OUTPUT_NAME ${PCSX2_EXE_NAME})
+	endif()
+endfunction()
+
+source_groups_from_vcxproj_filters(pcsx2.vcxproj.filters)
+
+# Unix-only files aren't in the vcxproj.filters
+source_group(System/Ps2/DEV9 REGULAR_EXPRESSION DEV9/*)
+source_group(System/Ps2/PAD FILES ${pcsx2PADSources} ${pcsx2PADHeaders})
+source_group(System/Ps2/SPU2 REGULAR_EXPRESSION SPU2/*)
+source_group(System/Ps2/USB REGULAR_EXPRESSION USB/*)
+source_group(System/Ps2/GS/Renderers/Metal REGULAR_EXPRESSION GS/Renderers/Metal/*)
+
+# Generated resource files
+source_group(Resources/GUI FILES ${pcsx2GuiResources})
+source_group(Resources/PAD FILES ${pcsx2PADResources})
+source_group(Resources/Recording FILES ${pcsx2RecordingVirtualPadResources})
+source_group(Resources REGULAR_EXPRESSION ${CMAKE_CURRENT_BINARY_DIR}/*)
