@@ -1,0 +1,59 @@
+name: Fix DEV9 Built-In DHCP Server Reply on Android
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  fix-dev9-dhcp:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Inspect NetApi & Patch SocketAdapter DHCP Responder
+        run: |
+          python3 - << 'PY'
+          import re
+          from pathlib import Path
+
+          dev9_h = list(Path("src").rglob("DEV9.h"))[0]
+          dev9_cpp = list(Path("src").rglob("DEV9.cpp"))[0]
+          sock_cpp = list(Path("src").rglob("SocketAdapter.cpp"))[0]
+
+          print("=== DEV9.h NetApi enum ===")
+          h_txt = dev9_h.read_text(encoding="utf-8")
+          m = re.search(r'enum\s+(?:class\s+|struct\s+)?NetApi[\s\S]*?\};', h_txt)
+          if m:
+              print(m.group(0))
+
+          print("=== SocketAdapter.cpp DHCP lines ===")
+          s_txt = sock_cpp.read_text(encoding="utf-8")
+          for i, line in enumerate(s_txt.splitlines(), 1):
+              if "dhcp" in line.lower() or "getnetadapter" in line.lower() or "failed to get adapter" in line.lower():
+                  print(f"{i}: {line}")
+
+          # Fix DEV9.cpp: use NetApi::Sockets (4) with EthDevice = "Auto" so GetNetAdapter() succeeds on Android
+          c_txt = dev9_cpp.read_text(encoding="utf-8")
+          c_txt = c_txt.replace(
+              "EmuConfig.DEV9.EthApi = static_cast<decltype(EmuConfig.DEV9.EthApi)>(5);",
+              'EmuConfig.DEV9.EthApi = static_cast<decltype(EmuConfig.DEV9.EthApi)>(4);\n\tstd::strcpy(EmuConfig.DEV9.EthDevice, "Auto");',
+          )
+          c_txt = c_txt.replace(
+              "if (EmuConfig.DEV9.EthApi == static_cast<decltype(EmuConfig.DEV9.EthApi)>(4) ||\n        EmuConfig.DEV9.EthApi == static_cast<decltype(EmuConfig.DEV9.EthApi)>(0))",
+              "if (true)",
+          )
+          dev9_cpp.write_text(c_txt, encoding="utf-8")
+          PY
+
+      - name: Commit and push
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@https://github.com"
+          git add src/pcsx2/DEV9
+          if ! git diff --cached --quiet; then
+            git commit -m "Set DEV9 EthDevice=Auto with NetApi::Sockets for built-in DHCP reply"
+            git push origin HEAD:main
+          fi
