@@ -46,7 +46,8 @@ namespace InternalServers
 #ifdef _WIN32
 	void DHCP_Server::Init(PIP_ADAPTER_ADDRESSES adapter, IP_Address ipOverride, IP_Address subnetOverride, IP_Address gatewayOverride)
 #elif defined(__POSIX__)
-	void DHCP_Server::Init(ifaddrs* adapter, IP_Address ipOverride, IP_Address subnetOverride, IP_Address gatewayOverride)
+	// ReliquaryAndroidNullAdapter
+void DHCP_Server::Init(ifaddrs* adapter, IP_Address ipOverride, IP_Address subnetOverride, IP_Address gatewayOverride)
 #endif
 	{
 		netmask = {};
@@ -122,6 +123,7 @@ namespace InternalServers
 #elif defined(__POSIX__)
 	void DHCP_Server::AutoNetmask(ifaddrs* adapter)
 	{
+	if (!adapter) { netmask = {255, 255, 255, 0}; return; }
 		if (adapter != nullptr)
 		{
 			if (adapter->ifa_netmask != nullptr && adapter->ifa_netmask->sa_family == AF_INET)

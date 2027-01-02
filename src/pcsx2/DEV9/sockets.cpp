@@ -176,8 +176,8 @@ SocketAdapter::SocketAdapter()
 
 		if (!foundAdapter)
 		{
-			Console.Error("DEV9: Socket: Failed to Get Adapter");
-			return;
+			Console.Warning("DEV9: Socket: GetAdapter blocked by Android SELinux; using virtual NAT 10.0.2.2"); // ReliquaryAndroidSocketBypass
+			adapterIP = {10, 0, 2, 2};
 		}
 
 		std::optional<IP_Address> adIP = AdapterUtils::GetAdapterIP(&adapter);
