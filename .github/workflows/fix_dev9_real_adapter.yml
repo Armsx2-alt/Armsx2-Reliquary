@@ -13,90 +13,152 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Inspect AdapterUtils.cpp & Replace Presets with Real ioctl Interface Discovery
+      - name: Wire Real ioctl(SIOCGIFCONF) ifaddrs Enumerator into AdapterUtils
         run: |
           python3 - << 'PY'
           import re
           from pathlib import Path
 
           dev9_dir = Path("src/pcsx2/DEV9")
-          dev9_cpp = dev9_dir / "DEV9.cpp"
-          sock_cpp = dev9_dir / "sockets.cpp"
-          au_cpp = next(dev9_dir.rglob("AdapterUtils.cpp"))
           au_h = next(dev9_dir.rglob("AdapterUtils.h"))
+          au_cpp = next(dev9_dir.rglob("AdapterUtils.cpp"))
 
-          print("=== AdapterUtils.h ===")
-          print(au_h.read_text(encoding="utf-8"))
-
-          print("=== AdapterUtils.cpp (first 120 lines) ===")
-          for i, line in enumerate(au_cpp.read_text(encoding="utf-8").splitlines()[:120], 1):
-              print(f"{i}: {line}")
-
-          # 1. Clean DEV9.cpp: remove ApplyDev9Ini() and all hardcoded IP/EthApi preset overrides
-          c_txt = dev9_cpp.read_text(encoding="utf-8")
-          c_txt = re.sub(
-              r'// DEV9 has its own ini[\s\S]*?static void ApplyDev9Ini\(\)\s*\{[\s\S]*?\n\}\n',
-              '',
-              c_txt,
-              count=1,
-          )
-          c_txt = re.sub(r'\n\s*ApplyDev9Ini\(\);', '', c_txt)
-          c_txt = re.sub(
-              r'#ifdef __ANDROID__\s*static bool ReliquaryDetectHostSubnet[\s\S]*?#endif\s*',
-              '',
-              c_txt,
-          )
-          c_txt = re.sub(
-              r'#ifdef __ANDROID__\s*if \(EmuConfig\.DEV9\.EthEnable\)\s*ReliquaryEnsureAndroidDev9Net\(\);\s*#endif\s*',
-              '',
-              c_txt,
-          )
-          dev9_cpp.write_text(c_txt, encoding="utf-8")
-
-          # 2. Clean sockets.cpp: restore clean GetAdapter / GetAdapterAuto flow without 10.0.2.2 presets
-          s_txt = sock_cpp.read_text(encoding="utf-8")
-          s_txt = re.sub(
-              r'bool usedAndroidFallback = false;[\s\S]*?InitInternalServer\(usedAndroidFallback \? nullptr : &adapter, true, ps2IP, subnet, gateway\);',
-              '''if (strcmp(EmuConfig.DEV9.EthDevice.c_str(), "Auto") != 0)
+          # 1. Update AdapterUtils.h so IfAdaptersDeleter frees our ioctl-built ifaddrs chain on __ANDROID__
+          h_txt = au_h.read_text(encoding="utf-8")
+          if "AndroidFreeIfAddrs" not in h_txt:
+              h_txt = h_txt.replace(
+                  "struct IfAdaptersDeleter\n\t{\n\t\tvoid operator()(ifaddrs* buffer) const { freeifaddrs(buffer); }\n\t};",
+                  """#ifdef __ANDROID__
+          \tvoid AndroidFreeIfAddrs(ifaddrs* buffer);
+          \tstruct IfAdaptersDeleter
           \t{
-          \t\tfoundAdapter = AdapterUtils::GetAdapter(EmuConfig.DEV9.EthDevice, &adapter, &buffer);
-          \t\tif (!foundAdapter)
+          \t\tvoid operator()(ifaddrs* buffer) const { AndroidFreeIfAddrs(buffer); }
+          \t};
+          #else
+          \tstruct IfAdaptersDeleter
+          \t{
+          \t\tvoid operator()(ifaddrs* buffer) const { freeifaddrs(buffer); }
+          \t};
+          #endif""",
+                  1,
+              )
+              au_h.write_text(h_txt, encoding="utf-8")
+              print("Updated AdapterUtils.h IfAdaptersDeleter for __ANDROID__.")
+
+          # 2. Add real ioctl(SIOCGIFCONF) getifaddrs replacement inside AdapterUtils.cpp
+          c_txt = au_cpp.read_text(encoding="utf-8")
+          if "AndroidGetIfAddrs" not in c_txt:
+              ANDROID_IFADDRS = """
+          #ifdef __ANDROID__
+          void AdapterUtils::AndroidFreeIfAddrs(ifaddrs* buffer)
+          {
+          \twhile (buffer)
+          \t{
+          \t\tifaddrs* next = buffer->ifa_next;
+          \t\tdelete[] buffer->ifa_name;
+          \t\tdelete buffer->ifa_addr;
+          \t\tdelete buffer->ifa_netmask;
+          \t\tdelete buffer;
+          \t\tbuffer = next;
+          \t}
+          }
+
+          static int AndroidGetIfAddrs(struct ifaddrs** ifap)
+          {
+          \tif (!ifap)
+          \t\treturn -1;
+          \t*ifap = nullptr;
+
+          \tconst int fd = socket(AF_INET, SOCK_DGRAM, 0);
+          \tif (fd < 0)
+          \t\treturn -1;
+
+          \tchar buf[8192] = {};
+          \tstruct ifconf ifc = {};
+          \tifc.ifc_len = sizeof(buf);
+          \tifc.ifc_buf = buf;
+
+          \tif (ioctl(fd, SIOCGIFCONF, &ifc) < 0)
+          \t{
+          \t\tclose(fd);
+          \t\treturn -1;
+          \t}
+
+          \tstruct ifaddrs* head = nullptr;
+          \tstruct ifaddrs* tail = nullptr;
+
+          \tchar* ptr = buf;
+          \tchar* end = buf + ifc.ifc_len;
+          \twhile (ptr + sizeof(struct ifreq) <= end)
+          \t{
+          \t\tauto* ifr = reinterpret_cast<struct ifreq*>(ptr);
+          \t\tsize_t step = sizeof(struct ifreq);
+          #ifdef _SIZEOF_ADDR_IFREQ
+          \t\tstep = _SIZEOF_ADDR_IFREQ(*ifr);
+          #endif
+          \t\tptr += step;
+
+          \t\tif (ifr->ifr_addr.sa_family != AF_INET)
+          \t\t\tcontinue;
+
+          \t\tstruct ifreq flagReq = {};
+          \t\tstd::strncpy(flagReq.ifr_name, ifr->ifr_name, IFNAMSIZ - 1);
+          \t\tunsigned int flags = 0;
+          \t\tif (ioctl(fd, SIOCGIFFLAGS, &flagReq) == 0)
+          \t\t\tflags = static_cast<unsigned int>(flagReq.ifr_flags);
+
+          \t\tauto* node = new struct ifaddrs();
+          \t\tconst size_t nameLen = std::strlen(ifr->ifr_name);
+          \t\tnode->ifa_name = new char[nameLen + 1];
+          \t\tstd::memcpy(node->ifa_name, ifr->ifr_name, nameLen + 1);
+          \t\tnode->ifa_flags = flags;
+
+          \t\tauto* addrCopy = new struct sockaddr_in();
+          \t\tstd::memcpy(addrCopy, &ifr->ifr_addr, sizeof(struct sockaddr_in));
+          \t\tnode->ifa_addr = reinterpret_cast<struct sockaddr*>(addrCopy);
+
+          \t\tstruct ifreq maskReq = {};
+          \t\tstd::strncpy(maskReq.ifr_name, ifr->ifr_name, IFNAMSIZ - 1);
+          \t\tif (ioctl(fd, SIOCGIFNETMASK, &maskReq) == 0)
           \t\t{
-          \t\t\tConsole.Error("DEV9: Socket: Failed to Get Adapter");
-          \t\t\treturn;
+          \t\t\tauto* maskCopy = new struct sockaddr_in();
+          \t\t\tstd::memcpy(maskCopy, &maskReq.ifr_netmask, sizeof(struct sockaddr_in));
+          \t\t\tnode->ifa_netmask = reinterpret_cast<struct sockaddr*>(maskCopy);
           \t\t}
 
-          \t\tstd::optional<IP_Address> adIP = AdapterUtils::GetAdapterIP(&adapter);
-          \t\tif (adIP.has_value())
-          \t\t\tinternalIP = adIP.value();
+          \t\tif (!head)
+          \t\t\thead = tail = node;
           \t\telse
           \t\t{
-          \t\t\tConsole.Error("DEV9: Socket: Failed To Get Adapter IP");
-          \t\t\treturn;
-          \t\t}
-          \t}
-          \telse
-          \t{
-          \t\tfoundAdapter = AdapterUtils::GetAdapterAuto(&adapter, &buffer);
-          \t\tinternalIP = {};
-
-          \t\tif (!foundAdapter)
-          \t\t{
-          \t\t\tConsole.Error("DEV9: Socket: Auto Selection Failed, Check You Connection or Manually Specify Adapter");
-          \t\t\treturn;
+          \t\t\ttail->ifa_next = node;
+          \t\t\ttail = node;
           \t\t}
           \t}
 
-          \tconst IP_Address ps2IP{};
-          \tconst IP_Address subnet{};
-          \tconst IP_Address gateway{};
+          \tclose(fd);
+          \t*ifap = head;
+          \treturn head ? 0 : -1;
+          }
+          #endif
+          """.replace("\n          ", "\n")
 
-          \tInitInternalServer(&adapter, true, ps2IP, subnet, gateway);''',
-              s_txt,
-              count=1,
-          )
-          sock_cpp.write_text(s_txt, encoding="utf-8")
-          print("Cleaned hardcoded presets from DEV9.cpp and sockets.cpp.")
+              # Insert AndroidGetIfAddrs right before AdapterUtils::GetAllAdapters
+              c_txt = c_txt.replace(
+                  "AdapterUtils::Adapter* AdapterUtils::GetAllAdapters(",
+                  ANDROID_IFADDRS + "\nAdapterUtils::Adapter* AdapterUtils::GetAllAdapters(",
+                  1,
+              )
+
+              # Inside GetAllAdapters, call AndroidGetIfAddrs(&tmp) instead of getifaddrs(&tmp) on __ANDROID__
+              c_txt = re.sub(
+                  r'\bgetifaddrs\s*\(\s*&([A-Za-z0-9_]+)\s*\)',
+                  r'#ifdef __ANDROID__\n\tAndroidGetIfAddrs(&\1)\n#else\n\tgetifaddrs(&\1)\n#endif',
+                  c_txt,
+                  count=1,
+              )
+
+              au_cpp.write_text(c_txt, encoding="utf-8")
+              print("Wired real ioctl(SIOCGIFCONF) AndroidGetIfAddrs into AdapterUtils.cpp.")
           PY
 
       - name: Commit and push
@@ -105,6 +167,6 @@ jobs:
           git config user.email "41898282+github-actions[bot]@https://github.com"
           git add src/pcsx2/DEV9
           if ! git diff --cached --quiet; then
-            git commit -m "Remove hardcoded DEV9 IP presets and inspect AdapterUtils for real ioctl discovery"
+            git commit -m "Resolve real Android network adapters dynamically via ioctl(SIOCGIFCONF)"
             git push origin HEAD
           fi
