@@ -114,6 +114,99 @@ u16 AdapterUtils::ReadAddressFamily(const sockaddr* unknownAddr)
 }
 
 #ifdef _WIN32
+
+#ifdef __ANDROID__
+void AdapterUtils::AndroidFreeIfAddrs(ifaddrs* buffer)
+{
+	while (buffer)
+	{
+		ifaddrs* next = buffer->ifa_next;
+		delete[] buffer->ifa_name;
+		delete buffer->ifa_addr;
+		delete buffer->ifa_netmask;
+		delete buffer;
+		buffer = next;
+	}
+}
+
+static int AndroidGetIfAddrs(struct ifaddrs** ifap)
+{
+	if (!ifap)
+		return -1;
+	*ifap = nullptr;
+
+	const int fd = socket(AF_INET, SOCK_DGRAM, 0);
+	if (fd < 0)
+		return -1;
+
+	char buf[8192] = {};
+	struct ifconf ifc = {};
+	ifc.ifc_len = sizeof(buf);
+	ifc.ifc_buf = buf;
+
+	if (ioctl(fd, SIOCGIFCONF, &ifc) < 0)
+	{
+		close(fd);
+		return -1;
+	}
+
+	struct ifaddrs* head = nullptr;
+	struct ifaddrs* tail = nullptr;
+
+	char* ptr = buf;
+	char* end = buf + ifc.ifc_len;
+	while (ptr + sizeof(struct ifreq) <= end)
+	{
+		auto* ifr = reinterpret_cast<struct ifreq*>(ptr);
+		size_t step = sizeof(struct ifreq);
+#ifdef _SIZEOF_ADDR_IFREQ
+		step = _SIZEOF_ADDR_IFREQ(*ifr);
+#endif
+		ptr += step;
+
+		if (ifr->ifr_addr.sa_family != AF_INET)
+			continue;
+
+		struct ifreq flagReq = {};
+		std::strncpy(flagReq.ifr_name, ifr->ifr_name, IFNAMSIZ - 1);
+		unsigned int flags = 0;
+		if (ioctl(fd, SIOCGIFFLAGS, &flagReq) == 0)
+			flags = static_cast<unsigned int>(flagReq.ifr_flags);
+
+		auto* node = new struct ifaddrs();
+		const size_t nameLen = std::strlen(ifr->ifr_name);
+		node->ifa_name = new char[nameLen + 1];
+		std::memcpy(node->ifa_name, ifr->ifr_name, nameLen + 1);
+		node->ifa_flags = flags;
+
+		auto* addrCopy = new struct sockaddr_in();
+		std::memcpy(addrCopy, &ifr->ifr_addr, sizeof(struct sockaddr_in));
+		node->ifa_addr = reinterpret_cast<struct sockaddr*>(addrCopy);
+
+		struct ifreq maskReq = {};
+		std::strncpy(maskReq.ifr_name, ifr->ifr_name, IFNAMSIZ - 1);
+		if (ioctl(fd, SIOCGIFNETMASK, &maskReq) == 0)
+		{
+			auto* maskCopy = new struct sockaddr_in();
+			std::memcpy(maskCopy, &maskReq.ifr_netmask, sizeof(struct sockaddr_in));
+			node->ifa_netmask = reinterpret_cast<struct sockaddr*>(maskCopy);
+		}
+
+		if (!head)
+			head = tail = node;
+		else
+		{
+			tail->ifa_next = node;
+			tail = node;
+		}
+	}
+
+	close(fd);
+	*ifap = head;
+	return head ? 0 : -1;
+}
+#endif
+
 AdapterUtils::Adapter* AdapterUtils::GetAllAdapters(AdapterBuffer* buffer, bool includeHidden)
 {
 	// It is recommend to pre-allocate enough space to be able to call GetAdaptersAddresses just once.
@@ -226,7 +319,11 @@ AdapterUtils::Adapter* AdapterUtils::GetAllAdapters(AdapterBuffer* buffer)
 {
 	ifaddrs* ifa;
 
-	int error = getifaddrs(&ifa);
+	int error = #ifdef __ANDROID__
+	AndroidGetIfAddrs(&ifa)
+#else
+	getifaddrs(&ifa)
+#endif;
 	if (error)
 		return nullptr;
 

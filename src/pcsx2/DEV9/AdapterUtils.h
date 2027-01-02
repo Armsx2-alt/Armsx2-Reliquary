@@ -27,10 +27,18 @@ namespace AdapterUtils
 	typedef std::unique_ptr<std::byte[]> AdapterBuffer;
 #elif defined(__POSIX__)
 	typedef ifaddrs Adapter;
+	#ifdef __ANDROID__
+	void AndroidFreeIfAddrs(ifaddrs* buffer);
+	struct IfAdaptersDeleter
+	{
+		void operator()(ifaddrs* buffer) const { AndroidFreeIfAddrs(buffer); }
+	};
+#else
 	struct IfAdaptersDeleter
 	{
 		void operator()(ifaddrs* buffer) const { freeifaddrs(buffer); }
 	};
+#endif
 	typedef std::unique_ptr<ifaddrs, IfAdaptersDeleter> AdapterBuffer;
 #endif
 
