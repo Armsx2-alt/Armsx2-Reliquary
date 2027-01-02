@@ -460,7 +460,7 @@ static void ReliquaryEnsureAndroidDev9Net()
     {
         Console.WriteLn("[DEV9-AutoNet] Remapping EthApi=%d -> 5 (User-Mode NAT) for Android.", static_cast<int>(EmuConfig.DEV9.EthApi));
         EmuConfig.DEV9.EthApi = static_cast<decltype(EmuConfig.DEV9.EthApi)>(4);
-	std::strcpy(EmuConfig.DEV9.EthDevice, "Auto");
+	EmuConfig.DEV9.EthDevice = "Auto";
     }
 
     EmuConfig.DEV9.InterceptDHCP = true;
