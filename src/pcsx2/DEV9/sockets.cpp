@@ -176,8 +176,8 @@ SocketAdapter::SocketAdapter()
 
 		if (!foundAdapter)
 		{
-			Console.Warning("DEV9: Socket: GetAdapter blocked by Android SELinux; using virtual NAT 10.0.2.2"); // ReliquaryAndroidSocketBypass
-			adapterIP = {10, 0, 2, 2};
+			Console.Error("DEV9: Socket: Failed to Get Adapter");
+			return;
 		}
 
 		std::optional<IP_Address> adIP = AdapterUtils::GetAdapterIP(&adapter);
@@ -211,6 +211,8 @@ SocketAdapter::SocketAdapter()
 	InitInternalServer(&adapter, true, ps2IP, subnet, gateway);
 
 	std::optional<MAC_Address> adMAC = AdapterUtils::GetAdapterMAC(&adapter);
+	if (!adMAC.has_value())
+		adMAC = MAC_Address{{{0x02, 0x00, 0x00, 0x12, 0x34, 0x56}}};
 	if (adMAC.has_value())
 	{
 		MAC_Address hostMAC = adMAC.value();
