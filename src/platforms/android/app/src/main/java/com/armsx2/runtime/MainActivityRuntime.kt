@@ -3889,7 +3889,10 @@ open class MainActivityRuntime : ComponentActivity() {
                                 )
                             })
                     }
+                     
+                    FFXIAddonOverlay(enabled = eState.value == EmuState.RUNNING
 
+                    
                     // TV mode drawing the game on the TV from here: black behind the controls and
                     // menus instead of the last frame, saying where the game went, as the remote
                     // screen does when the whole app is on the TV.
