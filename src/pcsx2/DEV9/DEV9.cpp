@@ -456,11 +456,11 @@ static bool ReliquaryDetectHostSubnet(u8 outPs2Ip[4], u8 outMask[4], u8 outGw[4]
 
 static void ReliquaryEnsureAndroidDev9Net()
 {
-    if (EmuConfig.DEV9.EthApi == static_cast<decltype(EmuConfig.DEV9.EthApi)>(4) ||
-        EmuConfig.DEV9.EthApi == static_cast<decltype(EmuConfig.DEV9.EthApi)>(0))
+    if (true)
     {
         Console.WriteLn("[DEV9-AutoNet] Remapping EthApi=%d -> 5 (User-Mode NAT) for Android.", static_cast<int>(EmuConfig.DEV9.EthApi));
-        EmuConfig.DEV9.EthApi = static_cast<decltype(EmuConfig.DEV9.EthApi)>(5);
+        EmuConfig.DEV9.EthApi = static_cast<decltype(EmuConfig.DEV9.EthApi)>(4);
+	std::strcpy(EmuConfig.DEV9.EthDevice, "Auto");
     }
 
     EmuConfig.DEV9.InterceptDHCP = true;
